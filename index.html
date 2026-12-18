@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14121a">
+<title>Hebrew Lyrics for Spotify</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 1. Settings: the Spotify Client ID and the Google Translate key (kept only in this browser) -->
+<section id="setup" class="card" hidden>
+  <h1>Hebrew Lyrics <small>for Spotify</small></h1>
+  <p class="muted">English songs, with the Hebrew translation under every line, in time with the music.</p>
+  <label>Spotify Client ID
+    <input id="clientId" autocomplete="off" spellcheck="false" placeholder="from developer.spotify.com/dashboard">
+  </label>
+  <p class="hint">In your Spotify app's settings, add this Redirect URI:<br>
+    <code id="redirectUri"></code> <button type="button" id="copyRedirect" class="link">copy</button></p>
+  <label>Google Translate API key
+    <input id="googleKey" autocomplete="off" spellcheck="false" placeholder="AIza…">
+  </label>
+  <p class="hint">Saved only in this browser. Never put it in the code.</p>
+  <div class="row">
+    <button id="saveSetup" class="primary">Save</button>
+    <button id="cancelSetup" class="ghost" hidden>Back</button>
+  </div>
+  <p id="setupMsg" class="hint"></p>
+  <div id="setupExtra" hidden>
+    <hr>
+    <div class="row">
+      <button id="clearCache" class="ghost">Clear saved translations</button>
+      <button id="logout" class="ghost">Disconnect Spotify</button>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Not connected yet -->
+<section id="connect" class="card" hidden>
+  <h1>Hebrew Lyrics <small>for Spotify</small></h1>
+  <p class="muted">Connect your Spotify account to see the lyrics of the song you are playing.</p>
+  <button id="login" class="primary">Connect Spotify</button>
+  <p id="connectMsg" class="error"></p>
+  <button id="openSetup2" class="link">Settings</button>
+</section>
+
+<!-- 3. Now playing + lyrics -->
+<section id="player" hidden>
+  <header id="now">
+    <img id="art" alt="">
+    <div class="meta">
+      <div id="title">…</div>
+      <div id="artist" class="muted"></div>
+      <div class="bar"><div id="barFill"></div></div>
+    </div>
+    <button id="openSetup" class="icon" aria-label="Settings">⚙</button>
+  </header>
+  <p id="status" class="status"></p>
+  <main id="lyrics"></main>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

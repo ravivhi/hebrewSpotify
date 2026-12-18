@@ -1,0 +1,10 @@
+{
+  "name": "Hebrew Lyrics for Spotify",
+  "short_name": "Hebrew Lyrics",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#14121a",
+  "theme_color": "#14121a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
