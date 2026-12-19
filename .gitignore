@@ -6,3 +6,4 @@
 *.apk
 *.aab
 build.log
+store/
