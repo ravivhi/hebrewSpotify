@@ -11,13 +11,14 @@ See README.md for how it works and the one-time Spotify/Google setup.
 - **Never rename localStorage keys** (`hebrewSpotify-*`). Renaming one loses the user's settings, login and saved translations.
 - **Don't call the real Spotify, LRCLIB or Google APIs from tests.** `tests/app-test.mjs` replaces `window.fetch` with a fake.
 - **No real song lyrics in the repo** (copyright). The tests use made-up lyrics.
+- **Privacy policy:** https://ravivh.com/privacy/hebrewLyrics.html, a file in the ravivhi.github.io repo, like the other native apps.
 - **Branding:** don't use Spotify's logo or colors, and keep "for Spotify" as the name's form.
 - **Testing:** `cd tests && node app-test.mjs` (~15s). Look at the screenshots in `tests/screenshots/` after visual changes.
 - **Auto-push:** when a request is finished and the tests pass, commit and push right away without asking. Ask first only for something risky.
 - **Other sessions' commits:** if one has a problem, fix it in a new commit on top; never rewrite it.
 
 ## Android app (`android/`, package com.raviv.hebrewLyrics)
-- Native Capacitor 7 app with the page bundled (requested 2026-12-19 so the login uses the Spotify app, no password). Sideloaded APK, not on Google Play.
+- Native Capacitor 7 app with the page bundled (requested 2026-12-19 so the login uses the Spotify app, no password). Sideloaded APK so far. Google Play app "Hebrew Lyrics" (Play Console app id 4973626372503500586) was created and its setup finished on 2026-12-19, but no build has been uploaded yet. Play app signing will need its SHA1 added to the Spotify app's Android packages. Listing graphics: `cd tests && node make-store-graphics.mjs` → `store/` (git-ignored). Play's sign-in note tells reviewers to email for a Spotify allowlist slot (5-user limit).
 - Login: `android/app/src/main/java/com/raviv/hebrewLyrics/SpotifyAuthPlugin.java` (Spotify auth lib 5.0.0, PKCE, the library exchanges the code). app.js uses it through `NATIVE` when `window.Capacitor` is native; tests fake that bridge.
 - Signing key `~/signing-keys/hebrewLyrics` (alias hebrewlyrics, SHA1 4F:28:D6:44:7A:04:E5:9D:99:7D:E5:50:DD:BB:42:2D:FB:2C:A8:4D). That SHA1 + package are registered in the Spotify app's Android packages; a different key (debug build, Google Play signing) needs its own entry there. Never commit the key.
 - Every change to the page needs a new APK: bump versionCode + versionName in android/app/build.gradle, `npm run sync`, then run `tools/build-android.ps1` in the user's terminal (Gradle can't open its loopback connection in the sandboxed shell). Output: `hebrewLyrics-vN.apk` in the repo root (git-ignored).
