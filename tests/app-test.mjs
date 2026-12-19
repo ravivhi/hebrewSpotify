@@ -119,8 +119,10 @@ try {
   await page.goto(base, { waitUntil: 'load' });
   check('settings shown on first visit', await page.$eval('#setup', e => !e.hidden));
   check('redirect URI shown', (await page.$eval('#redirectUri', e => e.textContent)) === base);
+  check('Spotify Client ID is built in', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
   await page.click('#saveSetup');
-  check('both fields required', (await page.$eval('#setupMsg', e => e.textContent)).includes('needed'));
+  check('Google key required', (await page.$eval('#setupMsg', e => e.textContent)).includes('needed'));
+  await page.$eval('#clientId', e => { e.value = ''; });
   await page.type('#clientId', 'client123');
   await page.type('#googleKey', 'gkey456');
   await page.screenshot({ path: path.join(shots, '1-settings.png') });

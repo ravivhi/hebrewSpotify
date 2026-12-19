@@ -12,6 +12,9 @@ const store = {
   set: (k, v) => localStorage.setItem(PREFIX + k, v),
   del: k => localStorage.removeItem(PREFIX + k),
 };
+// The Spotify app "Hebrew Lyrics" (developer.spotify.com). A Client ID is public (PKCE, no secret); it can be changed in settings.
+const DEFAULT_CLIENT_ID = '3e269e58b30a4d5ca278541b7785b871';
+const clientId = () => store.get('clientId') || DEFAULT_CLIENT_ID;
 const SCOPES = 'user-read-currently-playing user-read-playback-state';
 const LEAD_MS = 150;                        // show a line a moment early: the position Spotify reports is already a bit old
 const $ = id => document.getElementById(id);
@@ -24,7 +27,7 @@ function show(id) {
 }
 
 function openSetup(fromApp) {
-  $('clientId').value = store.get('clientId') || '';
+  $('clientId').value = clientId();
   $('googleKey').value = store.get('googleKey') || '';
   $('redirectUri').textContent = redirectUri();
   $('cancelSetup').hidden = !fromApp;
@@ -37,7 +40,7 @@ $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
   const id = $('clientId').value.trim(), key = $('googleKey').value.trim();
   if (!id || !key) { $('setupMsg').textContent = 'Both fields are needed.'; return; }
-  if (id !== store.get('clientId')) logout();   // tokens belong to the old Client ID
+  if (id !== clientId()) logout();   // tokens belong to the old Client ID
   store.set('clientId', id);
   store.set('googleKey', key);
   start();
@@ -72,7 +75,7 @@ async function login() {
   store.set('verifier', verifier);
   store.set('state', state);
   const p = new URLSearchParams({
-    client_id: store.get('clientId'), response_type: 'code', redirect_uri: redirectUri(),
+    client_id: clientId(), response_type: 'code', redirect_uri: redirectUri(),
     code_challenge_method: 'S256', code_challenge: await pkceChallenge(verifier), scope: SCOPES, state,
   });
   location.assign('https://accounts.spotify.com/authorize?' + p);
@@ -105,7 +108,7 @@ async function handleCallback() {
   try {
     await tokenRequest({
       grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirectUri(),
-      client_id: store.get('clientId'), code_verifier: store.get('verifier'),
+      client_id: clientId(), code_verifier: store.get('verifier'),
     });
   } finally {
     store.del('verifier');
@@ -117,7 +120,7 @@ async function accessToken() {
   if (store.get('access') && Date.now() < Number(store.get('expires'))) return store.get('access');
   if (!store.get('refresh')) return null;
   try {
-    await tokenRequest({ grant_type: 'refresh_token', refresh_token: store.get('refresh'), client_id: store.get('clientId') });
+    await tokenRequest({ grant_type: 'refresh_token', refresh_token: store.get('refresh'), client_id: clientId() });
   } catch (e) {
     if (e instanceof TypeError) throw e;   // offline: keep the refresh token and try again later
     logout();
@@ -400,7 +403,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !$
 
 async function start() {
   clearTimeout(pollTimer);
-  if (!store.get('clientId') || !store.get('googleKey')) { openSetup(false); return; }
+  if (!store.get('googleKey')) { openSetup(false); return; }
   try {
     await handleCallback();
   } catch (e) {
