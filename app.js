@@ -38,7 +38,16 @@ function openSetup(fromApp) {
   $('setupExtra').hidden = !fromApp;
   $('setupMsg').textContent = '';
   show('setup');
+  // The settings screen gets its own history entry, so the phone's Back button (and the browser's) closes it
+  // instead of leaving the app.
+  if (!(history.state && history.state.setup)) history.pushState({ setup: true }, '');
 }
+
+function leaveSetup() {
+  if (history.state && history.state.setup) history.back();   // popstate below calls start()
+  else start();
+}
+window.addEventListener('popstate', () => { if (!$('setup').hidden) start(); });
 
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
@@ -47,9 +56,9 @@ $('saveSetup').onclick = () => {
   if (id !== clientId()) logout();   // tokens belong to the old Client ID
   store.set('clientId', id);
   if (key) store.set('googleKey', key); else store.del('googleKey');
-  start();
+  leaveSetup();
 };
-$('cancelSetup').onclick = () => start();
+$('cancelSetup').onclick = () => leaveSetup();
 for (const id of ['clientId', 'googleKey']) $(id).addEventListener('input', () => { $('setupMsg').textContent = ''; });
 $('openSetup').onclick = () => openSetup(true);
 $('openSetup2').onclick = () => openSetup(true);
@@ -325,14 +334,27 @@ async function loadTrack(t) {
 
 // No key: Google Translate's free public endpoint (no account, no billing; not officially supported, may be throttled).
 // All lines go in one request, one per line; Google keeps the line breaks.
-async function freeTranslate(texts) {
-  const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=he&dt=t', {
+const FREE_TRANSLATE = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=he&dt=t';
+
+// POST to the free endpoint. In the Android app it goes through Capacitor's native HTTP (no WebView CORS/fetch
+// limits: the WebView's fetch failed there with "Failed to fetch"); on the web it is a normal fetch.
+async function freeTranslatePost(q) {
+  if (NATIVE && NATIVE.CapacitorHttp) {
+    const r = await NATIVE.CapacitorHttp.request({ url: FREE_TRANSLATE, method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data: { q } });
+    return { status: r.status, json: typeof r.data === 'string' ? JSON.parse(r.data) : r.data };
+  }
+  const r = await fetch(FREE_TRANSLATE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ q: texts.join('\n') }).toString(),
+    body: new URLSearchParams({ q }).toString(),
   });
-  if (!r.ok) throw new Error(r.status === 429 ? 'Google Translate is busy, try again later' : 'Google Translate error ' + r.status);
-  const j = await r.json();
+  return { status: r.status, json: r.ok ? await r.json() : null };
+}
+
+async function freeTranslate(texts) {
+  const { status, json: j } = await freeTranslatePost(texts.join('\n'));
+  if (status < 200 || status >= 300) throw new Error(status === 429 ? 'Google Translate is busy, try again later' : 'Google Translate error ' + status);
   const lang = j[2] || 'und';
   const lines = (j[0] || []).map(seg => seg[0] || '').join('').split('\n');
   if (lines.length !== texts.length) {

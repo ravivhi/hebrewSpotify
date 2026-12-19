@@ -263,8 +263,13 @@ try {
   await app.evaluateOnNewDocument(fakeWorld);
   await app.evaluateOnNewDocument(() => {
     window.__native = [];
+    window.__nativeHttp = [];
     window.Capacitor = { isNativePlatform: () => true, Plugins: { SpotifyAuth: {
       login: async opts => { window.__native.push(opts); return { accessToken: 'NA1', expiresIn: 3600, refreshToken: 'NR1' }; },
+    }, CapacitorHttp: {   // stands in for Capacitor's native HTTP: answers from the fake world's fetch
+      request: async o => { window.__nativeHttp.push(o.url);
+        const r = await fetch(o.url, { method: o.method, headers: o.headers, body: new URLSearchParams(o.data).toString() });
+        return { status: r.status, data: await r.text() }; },
     } } };
   });
   await app.goto(base, { waitUntil: 'load' });
@@ -280,6 +285,21 @@ try {
     && nat.calls[0].scopes.includes('user-read-currently-playing') && nat.access === 'NA1' && nat.refresh === 'NR1' && nat.web === 0, JSON.stringify(nat));
   await app.waitForFunction(() => window.__fake.calls.some(c => c.auth === 'Bearer NA1'), { timeout: 4000 });
   check('app: polls Spotify with the native token', true);
+  await app.evaluate((lyr, p) => { window.__fake.lyrics = lyr; window.__fake.playing = p; },
+    { 'Paper Lanterns': SONG_A }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 15000));
+  await app.waitForFunction(() => window.__nativeHttp.some(u => u.includes('translate_a/single')), { timeout: 6000 });
+  await app.waitForFunction(() => document.querySelector('#lyrics .he') && document.querySelector('#lyrics .he').textContent.trim(), { timeout: 6000 });
+  check('app: translation goes through native HTTP and shows Hebrew', true);
+  // phone Back closes the settings screen instead of leaving the app
+  await app.click('#openSetup');
+  check('app: settings open', await app.$eval('#setup', e => !e.hidden));
+  await app.goBack().catch(() => {});
+  await app.waitForFunction(() => document.getElementById('setup').hidden && !document.getElementById('player').hidden, { timeout: 4000 });
+  check('app: Back closes settings, back on the player', true);
+  await app.click('#openSetup');
+  await app.click('#cancelSetup');
+  await app.waitForFunction(() => document.getElementById('setup').hidden, { timeout: 4000 });
+  check('app: Cancel still closes settings', !(await app.evaluate(() => history.state && history.state.setup)));
   await app.evaluate(() => { localStorage.clear(); window.Capacitor.Plugins.SpotifyAuth.login = async () => { throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED' }); }; });
   await app.reload({ waitUntil: 'load' });
   await app.evaluate(() => { window.Capacitor.Plugins.SpotifyAuth.login = async () => { throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED' }); }; });
