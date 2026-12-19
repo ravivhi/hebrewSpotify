@@ -7,7 +7,9 @@ translation under every line. The line being sung is highlighted and kept in the
 
 - **Spotify Web API** (login with PKCE, no server): which song is playing and where in the song.
 - **LRCLIB** (lrclib.net, free, no key): the lyrics, with a time for each line when it has one.
-- **Google Cloud Translation API** (v2): all the lines are translated into Hebrew once, when the song starts.
+- **Google Translate**: all the lines are translated into Hebrew once, when the song starts.
+  With no key it uses Google Translate's free public endpoint (no account or billing, but not officially supported, so it may be throttled).
+  With a Google Cloud Translation API key in the settings it uses the official API (v2) instead.
   Each different line is sent once, and every song's translation is saved in the browser, so playing a song again costs nothing.
   Songs that are not in English are not translated.
 
@@ -20,7 +22,7 @@ translation under every line. The line being sung is highlighted and kept in the
 4. APIs used: **Web API**. Save, then copy the **Client ID**. No Client secret is needed.
 5. While the app is in Development mode, only the Spotify accounts you add under **User Management** can log in.
 
-### 2. Google Translate API key
+### 2. Google Translate API key (optional, only if the free endpoint stops working)
 1. https://console.cloud.google.com → choose or create a project. Billing must be on.
 2. **APIs & Services → Library → Cloud Translation API → Enable**.
 3. **APIs & Services → Credentials → Create credentials → API key**.
@@ -28,7 +30,7 @@ translation under every line. The line being sung is highlighted and kept in the
    *API restrictions* → **Cloud Translation API** only.
 
 ### 3. In the app
-Open the page, paste both values, Save, then Connect Spotify. They are kept only in that browser.
+Open the page and click Connect Spotify. Only the Spotify accounts listed under User Management in the Spotify app (up to 5) can connect. A Google key, if any, goes in Settings and is kept only in that browser.
 
 ## Run locally
 ```

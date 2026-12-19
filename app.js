@@ -39,10 +39,10 @@ function openSetup(fromApp) {
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
   const id = $('clientId').value.trim(), key = $('googleKey').value.trim();
-  if (!id || !key) { $('setupMsg').textContent = 'Both fields are needed.'; return; }
+  if (!id) { $('setupMsg').textContent = 'The Spotify Client ID is needed.'; return; }
   if (id !== clientId()) logout();   // tokens belong to the old Client ID
   store.set('clientId', id);
-  store.set('googleKey', key);
+  if (key) store.set('googleKey', key); else store.del('googleKey');
   start();
 };
 $('cancelSetup').onclick = () => start();
@@ -310,8 +310,30 @@ async function loadTrack(t) {
 
 /* ---------------- Google Translate ---------------- */
 
+// No key: Google Translate's free public endpoint (no account, no billing; not officially supported, may be throttled).
+// All lines go in one request, one per line; Google keeps the line breaks.
+async function freeTranslate(texts) {
+  const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=he&dt=t', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ q: texts.join('\n') }).toString(),
+  });
+  if (!r.ok) throw new Error(r.status === 429 ? 'Google Translate is busy, try again later' : 'Google Translate error ' + r.status);
+  const j = await r.json();
+  const lang = j[2] || 'und';
+  const lines = (j[0] || []).map(seg => seg[0] || '').join('').split('\n');
+  if (lines.length !== texts.length) {
+    if (texts.length === 1) return [{ translatedText: lines.join(' ').trim(), detectedSourceLanguage: lang }];
+    const out = [];
+    for (const t of texts) out.push((await freeTranslate([t]))[0]);   // line breaks got lost: one line at a time
+    return out;
+  }
+  return lines.map(t => ({ translatedText: t.trim(), detectedSourceLanguage: lang }));
+}
+
 async function googleTranslate(texts) {
   const key = store.get('googleKey');
+  if (!key) return freeTranslate(texts);
   const r = await fetch('https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(key), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -403,7 +425,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !$
 
 async function start() {
   clearTimeout(pollTimer);
-  if (!store.get('googleKey')) { openSetup(false); return; }
   try {
     await handleCallback();
   } catch (e) {

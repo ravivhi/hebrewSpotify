@@ -65,6 +65,11 @@ const fakeWorld = () => {
       if (url.includes('/api/get')) return rec ? json(200, rec) : json(404, { code: 404 });
       return json(200, rec ? [rec] : []);
     }
+    if (url.startsWith('https://translate.googleapis.com/translate_a/single')) {
+      const q = new URLSearchParams(body).get('q');
+      const segs = q.split('\n').map((line, i, all) => ['חינם: ' + line + (i < all.length - 1 ? '\n' : ''), line]);
+      return json(200, [segs, null, w.googleLang]);
+    }
     if (url.startsWith('https://translation.googleapis.com/')) {
       const { q } = JSON.parse(body);
       return json(200, { data: { translations: q.map(s => ({ translatedText: 'עב: ' + s, detectedSourceLanguage: w.googleLang })) } });
@@ -115,14 +120,15 @@ try {
   const calls = prefix => page.evaluate(p => window.__fake.calls.filter(c => c.url.startsWith(p)), prefix);
   const setFake = (patch) => page.evaluate(p => Object.assign(window.__fake, p), patch);
 
-  // 1. First visit: settings
+  // 1. First visit: straight to Connect (nothing to set up); settings are optional
   await page.goto(base, { waitUntil: 'load' });
-  check('settings shown on first visit', await page.$eval('#setup', e => !e.hidden));
+  check('connect screen on first visit', await page.$eval('#connect', e => !e.hidden));
+  await page.click('#openSetup2');
   check('redirect URI shown', (await page.$eval('#redirectUri', e => e.textContent)) === base);
   check('Spotify Client ID is built in', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
-  await page.click('#saveSetup');
-  check('Google key required', (await page.$eval('#setupMsg', e => e.textContent)).includes('needed'));
   await page.$eval('#clientId', e => { e.value = ''; });
+  await page.click('#saveSetup');
+  check('Client ID required', (await page.$eval('#setupMsg', e => e.textContent)).includes('needed'));
   await page.type('#clientId', 'client123');
   await page.type('#googleKey', 'gkey456');
   await page.screenshot({ path: path.join(shots, '1-settings.png') });
@@ -229,6 +235,16 @@ try {
   check('settings open from player with values', (await page.$eval('#clientId', e => e.value)) === 'client123' && await page.$eval('#setupExtra', e => !e.hidden));
   await page.click('#cancelSetup');
   check('back to player', await page.$eval('#player', e => !e.hidden));
+
+  // 15. No key → free Google Translate
+  await page.evaluate(() => localStorage.removeItem('hebrewSpotify-googleKey'));
+  await setFake({ lyrics: { 'Second Song': SONG_B } });
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('g7', 'Second Song', 'Other Band', 180000), 3000));
+  await until(() => document.querySelector('#title').textContent === 'Second Song' && document.querySelector('#lyrics .he')?.textContent);
+  const freeHe = await page.$$eval('#lyrics .he', hs => hs.map(h => h.textContent));
+  check('no key: free Google Translate, one request, lines matched',
+    freeHe[0] === 'חינם: First line of the second song' && freeHe[1] === 'חינם: Last line'
+    && (await calls('https://translate.googleapis.com/')).length === 1, JSON.stringify(freeHe));
 
   // Desktop screenshot
   await page.setViewport({ width: 1100, height: 760 });

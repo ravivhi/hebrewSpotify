@@ -6,7 +6,8 @@ See README.md for how it works and the one-time Spotify/Google setup.
 
 ## Rules
 
-- **No secrets in the repo.** The Spotify Client ID and the Google API key are typed into the app's settings and kept in localStorage. Never put a key in the code.
+- **No secrets in the repo.** The Spotify Client ID is public (PKCE) and built into `app.js`. A Google Cloud API key is optional, typed into the app's settings and kept in localStorage; never put a key in the code.
+- **Translation:** without a key, the app uses Google Translate's free endpoint (`translate.googleapis.com/translate_a/single?client=gtx`), chosen by the user on 2026-12-19 instead of setting up Google Cloud billing. The Google Cloud project "hebrew-lyrics" exists under ravivhilleli@gmail.com without billing.
 - **Never rename localStorage keys** (`hebrewSpotify-*`). Renaming one loses the user's settings, login and saved translations.
 - **Don't call the real Spotify, LRCLIB or Google APIs from tests.** `tests/app-test.mjs` replaces `window.fetch` with a fake.
 - **No real song lyrics in the repo** (copyright). The tests use made-up lyrics.
