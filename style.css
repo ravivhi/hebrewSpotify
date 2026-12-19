@@ -52,14 +52,19 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 .line .he { margin: 4px 0 0; font-size: 1.1rem; line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
 .line .he:empty { display: none; }
 .line.gap { color: var(--muted); font-size: 1.2rem; padding: 4px; }
-.synced .line { opacity: .38; }
-.synced .line.past { opacity: .55; }
-.synced .line.now { opacity: 1; background: #221f2c; transform: scale(1.06); }
-.synced .line.now .en { font-weight: 700; }
+/* The line being sung stands out clearly: the others are dimmed, it gets an accent bar, a lit card and bigger text. */
+.synced .line { opacity: .3; border-left: 4px solid transparent; }
+.synced .line.past { opacity: .45; }
+.synced .line.now { opacity: 1; background: #2c2738; border-left-color: var(--accent);
+  box-shadow: 0 0 0 1px #3d3650, 0 6px 22px rgba(0, 0, 0, .45); transform: scale(1.04); }
+.synced .line.now .en { font-weight: 800; font-size: 1.45rem; color: #fff; }
+.synced .line.now .he { font-weight: 700; font-size: 1.3rem; color: #b5e3ff; }
 .message { color: var(--muted); margin-top: 18vh; font-size: 1.1rem; }
 
 @media (min-width: 700px) {
   .line .en { font-size: 1.5rem; }
   .line .he { font-size: 1.3rem; }
+  .synced .line.now .en { font-size: 1.75rem; }
+  .synced .line.now .he { font-size: 1.5rem; }
 }
 .hint a { color: var(--muted); }
