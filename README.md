@@ -59,3 +59,6 @@ Open http://127.0.0.1:8000/ (Spotify accepts `127.0.0.1` but not `localhost`).
 cd tests && npm install && node app-test.mjs
 ```
 Spotify, LRCLIB and Google are faked, so no account or key is needed. Screenshots are saved in `tests/screenshots/`.
+
+## Privacy policy
+https://ravivh.com/privacy/hebrewLyrics.html (file `privacy/hebrewLyrics.html` in the ravivhi.github.io repo, like the other native apps). Linked from the connect screen and the Play listing.
