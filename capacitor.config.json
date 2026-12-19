@@ -1,0 +1,9 @@
+{
+  "appId": "com.raviv.hebrewLyrics",
+  "appName": "Hebrew Lyrics",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#14121a",
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

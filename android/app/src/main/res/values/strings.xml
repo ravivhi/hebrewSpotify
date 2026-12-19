@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Hebrew Lyrics</string>
+    <string name="title_activity_main">Hebrew Lyrics</string>
+    <string name="package_name">com.raviv.hebrewLyrics</string>
+    <string name="custom_url_scheme">com.raviv.hebrewLyrics</string>
+</resources>

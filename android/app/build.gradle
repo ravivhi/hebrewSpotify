@@ -1,0 +1,73 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.raviv.hebrewLyrics"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.raviv.hebrewLyrics"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // Upload key: ~/signing-keys/hebrewLyrics (never in the repo). Passwords come from its signing-secrets.txt.
+    // Its SHA1 is registered in the Spotify app's "Android packages", or the Spotify app refuses the login.
+    def keyDir = new File(System.getProperty('user.home'), 'signing-keys/hebrewLyrics')
+    def secrets = new Properties()
+    def secretsFile = new File(keyDir, 'signing-secrets.txt')
+    if (secretsFile.exists()) secretsFile.withInputStream { secrets.load(it) }
+    signingConfigs {
+        release {
+            if (secretsFile.exists()) {
+                storeFile new File(keyDir, 'android.keystore')
+                storePassword secrets.getProperty('KEYSTORE_PASSWORD')
+                keyAlias secrets.getProperty('KEY_ALIAS')
+                keyPassword secrets.getProperty('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (secretsFile.exists()) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // Spotify login: uses the Spotify app on the phone (no password), or a browser page when it is not installed.
+    implementation "com.spotify.android:auth:5.0.0"
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

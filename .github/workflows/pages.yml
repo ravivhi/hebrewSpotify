@@ -1,6 +1,6 @@
 # Publishes the app with this repo's own GitHub Pages: https://ravivh.com/hebrewSpotify/
 # (ravivh.com is the custom domain of ravivhi/ravivhi.github.io, so every repo's Pages site
-# is served at ravivh.com/<repo>/.) tests/ is left out of the published site.
+# is served at ravivh.com/<repo>/.) tests/ and the Android app project are left out of the published site.
 name: Publish to ravivh.com/hebrewSpotify
 
 on:
@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths-ignore:
       - 'tests/**'
+      - 'android/**'
+      - 'tools/**'
       - '**/*.md'
       - '.gitignore'
   workflow_dispatch:
@@ -29,8 +31,9 @@ jobs:
       - name: Collect the site
         run: |
           mkdir _site
-          rsync -a --exclude '.git/' --exclude '.github/' --exclude 'tests/' \
-            --exclude '_site/' --exclude '.gitignore' --exclude '*.md' ./ _site/
+          rsync -a --exclude '.git/' --exclude '.github/' --exclude 'tests/' --exclude 'android/' --exclude 'tools/' \
+            --exclude 'node_modules/' --exclude 'www/' --exclude 'package*.json' --exclude 'capacitor.config.json' \
+            --exclude '.npmrc' --exclude '_site/' --exclude '.gitignore' --exclude '*.md' --exclude '*.log' ./ _site/
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
 

@@ -1,3 +1,8 @@
 /tests/node_modules/
 /tests/screenshots/
 *.stackdump
+/node_modules/
+/www/
+*.apk
+*.aab
+build.log

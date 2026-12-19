@@ -255,6 +255,38 @@ try {
   await page.screenshot({ path: path.join(shots, '3-desktop.png') });
 
   check('no page errors', errors.length === 0, errors.join(' | '));
+
+  // 16. Android app: no Capacitor emulator here, so a fake bridge stands in for SpotifyAuthPlugin.java
+  const app = await browser.newPage();
+  await app.setViewport({ width: 400, height: 800 });
+  app.on('pageerror', e => errors.push('app: ' + e.message));
+  await app.evaluateOnNewDocument(fakeWorld);
+  await app.evaluateOnNewDocument(() => {
+    window.__native = [];
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { SpotifyAuth: {
+      login: async opts => { window.__native.push(opts); return { accessToken: 'NA1', expiresIn: 3600, refreshToken: 'NR1' }; },
+    } } };
+  });
+  await app.goto(base, { waitUntil: 'load' });
+  await app.evaluate(() => localStorage.clear());   // same browser as the web tests: forget their login
+  await app.reload({ waitUntil: 'load' });
+  check('app: connect screen first', await app.$eval('#connect', e => !e.hidden));
+  await app.click('#login');
+  await app.waitForFunction(() => !document.getElementById('player').hidden, { timeout: 4000 });
+  const nat = await app.evaluate(() => ({ calls: window.__native, access: localStorage.getItem('hebrewSpotify-access'), refresh: localStorage.getItem('hebrewSpotify-refresh'),
+    web: window.__fake.calls.filter(c => c.url.includes('accounts.spotify.com')).length }));
+  check('app: native Spotify login with the app redirect + scopes, tokens saved',
+    nat.calls.length === 1 && nat.calls[0].redirectUri === 'hebrewlyrics://callback' && nat.calls[0].clientId === '3e269e58b30a4d5ca278541b7785b871'
+    && nat.calls[0].scopes.includes('user-read-currently-playing') && nat.access === 'NA1' && nat.refresh === 'NR1' && nat.web === 0, JSON.stringify(nat));
+  await app.waitForFunction(() => window.__fake.calls.some(c => c.auth === 'Bearer NA1'), { timeout: 4000 });
+  check('app: polls Spotify with the native token', true);
+  await app.evaluate(() => { localStorage.clear(); window.Capacitor.Plugins.SpotifyAuth.login = async () => { throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED' }); }; });
+  await app.reload({ waitUntil: 'load' });
+  await app.evaluate(() => { window.Capacitor.Plugins.SpotifyAuth.login = async () => { throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED' }); }; });
+  await app.click('#login');
+  await app.waitForFunction(() => document.getElementById('connectMsg').textContent === 'Login cancelled.', { timeout: 4000 });
+  check('app: cancelled login shows a message', true);
+  check('no page errors in the app', errors.length === 0, errors.join(' | '));
 } catch (e) {
   console.log('FAIL ' + e.message);
   failed++;

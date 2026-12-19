@@ -32,6 +32,22 @@ translation under every line. The line being sung is highlighted and kept in the
 ### 3. In the app
 Open the page and click Connect Spotify. Only the Spotify accounts listed under User Management in the Spotify app (up to 5) can connect. A Google key, if any, goes in Settings and is kept only in that browser.
 
+## Android app
+
+`android/` is a native Capacitor 7 app (`com.raviv.hebrewLyrics`, name "Hebrew Lyrics") with the page bundled inside.
+Its only difference from the website is the Spotify login: `SpotifyAuthPlugin.java` uses Spotify's Android auth library,
+so when the Spotify app is installed and signed in it only asks "Allow?", with no password.
+The Spotify app "Hebrew Lyrics" lists the package with its signing key's SHA1 and the redirect `hebrewlyrics://callback`.
+
+Build (after any change to the page):
+```
+npm install          (once)
+npm run sync         (copies the page into www/ and the Android project)
+powershell -ExecutionPolicy Bypass -File .\tools\build-android.ps1
+```
+The signed APK lands in the repo root as `hebrewLyrics-vN.apk` (not committed). Bump `versionCode`/`versionName` in
+`android/app/build.gradle` for every new build you install over an old one. Icons: `cd tests && node make-icons.mjs`.
+
 ## Run locally
 ```
 python -m http.server 8000 --bind 127.0.0.1

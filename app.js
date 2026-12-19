@@ -18,7 +18,11 @@ const clientId = () => store.get('clientId') || DEFAULT_CLIENT_ID;
 const SCOPES = 'user-read-currently-playing user-read-playback-state';
 const LEAD_MS = 150;                        // show a line a moment early: the position Spotify reports is already a bit old
 const $ = id => document.getElementById(id);
-const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+// In the Android app (Capacitor) the login goes through Spotify's auth library (SpotifyAuthPlugin.java),
+// which uses the Spotify app on the phone, so no password is needed.
+const NATIVE = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null;
+const NATIVE_REDIRECT = 'hebrewlyrics://callback';
+const redirectUri = () => NATIVE ? NATIVE_REDIRECT : location.origin + location.pathname.replace(/index\.html$/, '');
 
 /* ---------------- screens ---------------- */
 
@@ -55,7 +59,7 @@ $('clearCache').onclick = () => {
   $('setupMsg').textContent = `Cleared ${n} saved song${n === 1 ? '' : 's'}.`;
 };
 $('logout').onclick = () => { logout(); $('setupMsg').textContent = 'Disconnected.'; };
-$('login').onclick = () => login().catch(e => { $('connectMsg').textContent = e.message; });
+$('login').onclick = () => login().catch(e => { $('connectMsg').textContent = e.code === 'CANCELLED' ? 'Login cancelled.' : e.message; });
 
 /* ---------------- Spotify login (PKCE) ---------------- */
 
@@ -71,6 +75,15 @@ async function pkceChallenge(verifier) {
 }
 
 async function login() {
+  if (NATIVE) {
+    $('connectMsg').textContent = '';
+    const r = await NATIVE.SpotifyAuth.login({ clientId: clientId(), redirectUri: NATIVE_REDIRECT, scopes: SCOPES.split(' ') });
+    store.set('access', r.accessToken);
+    store.set('expires', String(Date.now() + ((r.expiresIn || 3600) - 60) * 1000));
+    if (r.refreshToken) store.set('refresh', r.refreshToken);
+    start();
+    return;
+  }
   const verifier = randomHex(48), state = randomHex(16);
   store.set('verifier', verifier);
   store.set('state', state);

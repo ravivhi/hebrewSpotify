@@ -1,0 +1,17 @@
+{
+  "name": "hebrewspotify",
+  "private": true,
+  "type": "module",
+  "description": "Hebrew Lyrics for Spotify: the website (GitHub Pages) and the native Android app (Capacitor, web files bundled in).",
+  "scripts": {
+    "www": "node tools/make-www.mjs",
+    "sync": "node tools/make-www.mjs && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}
