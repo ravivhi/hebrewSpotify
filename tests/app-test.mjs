@@ -267,7 +267,8 @@ try {
     window.Capacitor = { isNativePlatform: () => true, Plugins: { SpotifyAuth: {
       login: async opts => { window.__native.push(opts); return { accessToken: 'NA1', expiresIn: 3600, refreshToken: 'NR1' }; },
     }, CapacitorHttp: {   // stands in for Capacitor's native HTTP: answers from the fake world's fetch
-      request: async o => { window.__nativeHttp.push(o.url);
+      request: async o => { window.__nativeHttp.push(o.url); window.__nativeUA = o.headers && o.headers['User-Agent'];
+        if (window.__googleSorry) return { status: 200, data: '<!DOCTYPE html><html>sorry</html>' };
         const r = await fetch(o.url, { method: o.method, headers: o.headers, body: new URLSearchParams(o.data).toString() });
         return { status: r.status, data: await r.text() }; },
     } } };
@@ -290,6 +291,8 @@ try {
   await app.waitForFunction(() => window.__nativeHttp.some(u => u.includes('translate_a/single')), { timeout: 6000 });
   await app.waitForFunction(() => document.querySelector('#lyrics .he') && document.querySelector('#lyrics .he').textContent.trim(), { timeout: 6000 });
   check('app: translation goes through native HTTP and shows Hebrew', true);
+  check('app: native translate sends the WebView User-Agent (not Dalvik)',
+    await app.evaluate(() => window.__nativeUA === navigator.userAgent && !!navigator.userAgent));
   // phone Back closes the settings screen instead of leaving the app
   await app.click('#openSetup');
   check('app: settings open', await app.$eval('#setup', e => !e.hidden));

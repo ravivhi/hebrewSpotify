@@ -336,13 +336,20 @@ async function loadTrack(t) {
 // All lines go in one request, one per line; Google keeps the line breaks.
 const FREE_TRANSLATE = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=he&dt=t';
 
+const NOT_JSON = 'Google Translate refused the request (it answered with a web page). Try again later.';
+
 // POST to the free endpoint. In the Android app it goes through Capacitor's native HTTP (no WebView CORS/fetch
 // limits: the WebView's fetch failed there with "Failed to fetch"); on the web it is a normal fetch.
+// Native HTTP must send the WebView's User-Agent: without one Android sends "Dalvik/...", and Google answers
+// that with its "unusual traffic" page (a redirect to google.com/sorry) instead of the translation.
 async function freeTranslatePost(q) {
   if (NATIVE && NATIVE.CapacitorHttp) {
     const r = await NATIVE.CapacitorHttp.request({ url: FREE_TRANSLATE, method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data: { q } });
-    return { status: r.status, json: typeof r.data === 'string' ? JSON.parse(r.data) : r.data };
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': navigator.userAgent }, data: { q } });
+    let json = r.data;
+    if (typeof json === 'string') { try { json = JSON.parse(json); } catch { throw new Error(NOT_JSON); } }
+    if (r.status >= 200 && r.status < 300 && !Array.isArray(json)) throw new Error(NOT_JSON);
+    return { status: r.status, json };
   }
   const r = await fetch(FREE_TRANSLATE, {
     method: 'POST',
