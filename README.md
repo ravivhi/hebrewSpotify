@@ -2,7 +2,7 @@
 
 Live at **https://ravivh.com/hebrewSpotify/**
 
-Play an English song on Spotify on any device, and this page shows the lyrics with the Hebrew
+Play a song on Spotify on any device, and this page shows the lyrics with the Hebrew
 translation under every line. The line being sung is highlighted and kept in the middle of the screen.
 
 - **Spotify Web API** (login with PKCE, no server): which song is playing and where in the song.
@@ -11,7 +11,7 @@ translation under every line. The line being sung is highlighted and kept in the
   With no key it uses Google Translate's free public endpoint (no account or billing, but not officially supported, so it may be throttled).
   With a Google Cloud Translation API key in the settings it uses the official API (v2) instead.
   Each different line is sent once, and every song's translation is saved in the browser, so playing a song again costs nothing.
-  Songs that are not in English are not translated.
+  Songs in any language are translated; Hebrew songs are shown as they are.
 
 ## One-time setup
 

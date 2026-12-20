@@ -309,7 +309,7 @@ try {
   await page.click('#findBtn');
   await until(() => !document.getElementById('find').hidden && document.querySelectorAll('#results li').length === 2);
   check('recently played: each song once, translated one marked',
-    (await page.$$eval('#results li', ls => ls.map(l => l.querySelector('.name').textContent + (l.querySelector('.badge') ? '✓' : '')).join(','))) === 'Second Song,Paper Lanterns✓');
+    (await page.$$eval('#results li', ls => ls.map(l => l.querySelector('.name').textContent + (l.querySelector('.he-tag') ? '✓' : '')).join(','))) === 'Second Song,Paper Lanterns✓');
   await page.goBack();
   await until(() => document.getElementById('find').hidden && !document.getElementById('player').hidden);
   check('Back closes Find', true);
@@ -383,11 +383,12 @@ try {
   check('Hebrew song still shown in English-only view', await page.$eval('#lyrics .he.orig', e => getComputedStyle(e).display !== 'none'));
   await page.evaluate(() => document.body.classList.remove('view-en'));
 
-  // 10. Spanish (Latin script) → only the first lines are sent, no Hebrew shown
+  // 10. A song in another language (Spanish) is translated to Hebrew too
   await setFake({ googleLang: 'es' });
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('e5', 'Cancion', 'Z', 100000), 1000));
-  await until(() => document.querySelector('#title').textContent === 'Cancion' && document.querySelector('#status').textContent.includes('not in English'));
-  check('Spanish song: no Hebrew shown', await page.$$eval('#lyrics .he', hs => hs.every(h => !h.textContent)));
+  await until(() => document.querySelector('#title').textContent === 'Cancion' && document.querySelector('#lyrics .he')?.textContent);
+  check('Spanish song: Hebrew under each line', await page.$$eval('#lyrics .line:not(.gap)', ls => ls.every(l => l.querySelector('.he').textContent)));
+  check('...the original line keeps its own direction', await page.$eval('#lyrics .en', e => e.dir === 'auto'));
   await setFake({ googleLang: 'en' });
 
   // 11. No lyrics found

@@ -415,17 +415,19 @@ function smallImage(images, min = 64) {
   return img ? img.url : null;
 }
 
-// One row: picture, name, a smaller line under it, and an optional badge on the right.
-function listRow(ul, { image, name, sub, badge, onClick }) {
+// One row, like a music app's list: square picture, the name, and a grey line under it
+// that can start with small tags (E for explicit, HE for a song already translated).
+function listRow(ul, { image, name, sub, tags = [], onClick }) {
   const li = document.createElement('li'), b = document.createElement('button');
-  if (image) { const i = document.createElement('img'); i.src = image; i.alt = ''; b.append(i); }
-  else { const n = document.createElement('span'); n.className = 'noimg'; b.append(n); }
+  if (image) { const i = document.createElement('img'); i.src = image; i.alt = ''; i.loading = 'lazy'; b.append(i); }
+  else { const n = document.createElement('span'); n.className = 'noimg'; n.textContent = '♪'; b.append(n); }
   const txt = document.createElement('span'); txt.className = 'txt';
   const n = document.createElement('div'); n.className = 'name'; n.textContent = name;
-  const u = document.createElement('div'); u.className = 'sub'; u.textContent = sub || '';
+  const u = document.createElement('div'); u.className = 'sub';
+  for (const t of tags) { const g = document.createElement('span'); g.className = 'tag ' + t.cls; g.textContent = t.text; g.title = t.title || ''; u.append(g); }
+  u.append(sub || '');
   txt.append(n, u);
   b.append(txt);
-  if (badge) { const g = document.createElement('span'); g.className = 'badge'; g.textContent = badge; b.append(g); }
   b.onclick = onClick;
   li.append(b);
   ul.append(li);
@@ -449,8 +451,11 @@ function songList(tracks) {
   for (const t of tracks) {
     listRow(ul, {
       image: smallImage(t.album && t.album.images), name: t.name,
-      sub: (t.artists || []).map(a => a.name).join(', '),
-      badge: store.get('tr-' + (t.id || t.uri)) ? 'translated ✓' : '',
+      sub: 'Song • ' + (t.artists || []).map(a => a.name).join(', '),
+      tags: [
+        ...(store.get('tr-' + (t.id || t.uri)) ? [{ cls: 'he-tag', text: 'HE', title: 'Translated' }] : []),
+        ...(t.explicit ? [{ cls: 'e-tag', text: 'E', title: 'Explicit' }] : []),
+      ],
       onClick: () => playSong(t),
     });
   }
@@ -699,7 +704,7 @@ function renderLines() {
       const he = document.createElement('p'); he.className = 'he orig'; he.lang = 'he'; he.dir = 'rtl'; he.textContent = l.en;
       div.append(he);
     } else {
-      const en = document.createElement('p'); en.className = 'en'; en.lang = 'en'; en.dir = 'ltr';
+      const en = document.createElement('p'); en.className = 'en'; en.dir = 'auto';   // the song's own line, in any language
       for (const part of l.en.split(/(\s+)/)) {   // each word in its own span: hold one to see its translation
         if (!part) continue;
         if (/^\s+$/.test(part)) { en.append(part); continue; }
@@ -763,16 +768,12 @@ async function loadTrack(t) {
   if (!synced) setStatus('No timing for this song, showing all the lyrics.');
 
   if (play.hebrew) return;
-  const english = lines.map(l => l.en);
-  if (/[֐-׿؀-ۿЀ-ӿ぀-ヿ一-鿿가-힯]/.test(english.join(' '))) {
-    setStatus('This song is not in English, so it is not translated.');
-    return;
-  }
+  const original = lines.map(l => l.en);
   if (!synced) setStatus('No timing for this song. Translating…'); else setStatus('Translating…');
   try {
-    const res = await translate(play.trackId, english);
+    const res = await translate(play.trackId, original);
     if (my !== loadSeq) return;
-    if (!res) { setStatus('This song is not in English, so it is not translated.'); return; }
+    if (!res) { setStatus(''); return; }
     for (const l of play.lines) if (l.en && l.el) l.el.querySelector('.he').textContent = res.map[l.en] || '';
     if (!synced) setStatus('No timing for this song, showing all the lyrics.');
     else if (note) setStatus(note);
@@ -843,40 +844,30 @@ function readCache(key) {
   try { return JSON.parse(store.get(key) || 'null'); } catch (e) { return null; }
 }
 
-// Returns { map: {english line: hebrew line}, saved: true when it came from this song's saved translation },
-// or null when the song is not in English.
-// Every Spotify track keeps its own translation (another version of the same song too: the user's choice).
-// Each different line is sent once (a chorus is paid for once). The first few lines go first,
-// so a song in another language costs only those lines.
-async function translate(trackId, english) {
+// Returns { map: {original line: hebrew line}, saved: true when it came from this song's saved translation },
+// or null when Google finds the song is in Hebrew already.
+// Songs in any language are translated (the user's choice, 2026-12-20; before that only English).
+// Every Spotify track keeps its own translation (another version of the same song too).
+// Each different line is sent once, so a chorus is paid for once.
+async function translate(trackId, original) {
   const cacheKey = 'tr-' + trackId;
-  const unique = [...new Set(english.filter(Boolean))];
+  const unique = [...new Set(original.filter(Boolean))];
   const cached = readCache(cacheKey);
-  if (cached) {
-    if (cached.lang !== 'en') return null;
-    if (cached.map && unique.every(l => l in cached.map)) return { map: cached.map, saved: true };
-  }
+  if (cached && cached.lang === 'he') return null;
+  if (cached && cached.map && unique.every(l => l in cached.map)) return { map: cached.map, saved: true };
   const map = {};
-  const save = () => store.set(cacheKey, JSON.stringify({ lang: 'en', map }));
   const langs = {};
-  const add = (chunk, out) => out.forEach((tr, k) => {
-    map[chunk[k]] = tr.translatedText;
-    const lang = (tr.detectedSourceLanguage || 'und').split('-')[0];
-    langs[lang] = (langs[lang] || 0) + chunk[k].length;
-  });
-  const mainLang = () => Object.entries(langs).sort((a, b) => b[1] - a[1])[0][0];
-
-  const first = unique.slice(0, 6);
-  add(first, await googleTranslate(first));
-  if (mainLang() !== 'en') {
-    store.set(cacheKey, JSON.stringify({ lang: mainLang() }));
-    return null;
-  }
-  for (let i = 6; i < unique.length; i += 100) {
+  for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
-    add(chunk, await googleTranslate(chunk));
+    (await googleTranslate(chunk)).forEach((tr, k) => {
+      map[chunk[k]] = tr.translatedText;
+      const lang = (tr.detectedSourceLanguage || 'und').split('-')[0];
+      langs[lang] = (langs[lang] || 0) + chunk[k].length;
+    });
   }
-  save();
+  const lang = (Object.entries(langs).sort((x, y) => y[1] - x[1])[0] || ['und'])[0];
+  if (lang === 'he' || lang === 'iw') { store.set(cacheKey, JSON.stringify({ lang: 'he' })); return null; }
+  store.set(cacheKey, JSON.stringify({ lang, map }));
   return { map, saved: false };
 }
 
