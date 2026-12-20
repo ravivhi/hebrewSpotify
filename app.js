@@ -247,14 +247,19 @@ function onPlayback(j, lag = 0) {
     return;
   }
   const t = j.item;
+  let id = t.id || t.uri;
+  if (karaoke) {
+    if (id === karaoke.id) id = karaoke.origId;          // the karaoke version: keep the original song's lyrics
+    else if (id !== karaoke.origId) endKaraoke();        // another song: karaoke is over
+  }
   // Spotify's position, moved on by the time the answer took to arrive. While the same song keeps playing,
   // a difference under 0.35 s is network jitter: keep the running clock so the highlight does not jump back and forth.
   const pos = (j.progress_ms || 0) + (j.is_playing ? lag : 0);
-  const steady = play.playing && j.is_playing && (t.id || t.uri) === play.trackId && Math.abs(pos - currentMs()) < 350;
+  const steady = play.playing && j.is_playing && id === play.trackId && Math.abs(pos - currentMs()) < 350;
   if (!steady) { play.progress = pos; play.at = performance.now(); }
   play.playing = !!j.is_playing;
   play.duration = t.duration_ms || 0;
-  if ((t.id || t.uri) !== play.trackId) loadTrack(t);
+  if (id !== play.trackId) loadTrack(t);
   showPlaying();
 }
 
@@ -297,7 +302,8 @@ function showPlaying() {
   b.classList.toggle('paused', !play.playing);
   b.setAttribute('aria-label', play.playing ? 'Pause' : 'Play');
   const none = play.trackId === null;
-  for (const id of ['prevBtn', 'nextBtn', 'shuffleBtn', 'repeatBtn']) $(id).disabled = none;
+  for (const id of ['prevBtn', 'nextBtn', 'shuffleBtn', 'repeatBtn', 'karaokeBtn']) $(id).disabled = none;
+  $('karaokeBtn').setAttribute('aria-pressed', String(!!karaoke));
   $('playBtn').disabled = false;   // with nothing playing it starts the last song played
   for (const id of ['likeBtn', 'addBtn']) $(id).disabled = none || !canSave();
   $('shuffleBtn').setAttribute('aria-pressed', String(play.shuffle));
@@ -342,6 +348,61 @@ $('playBtn').onclick = async () => {
     if (r.ok) { setStatus(''); moveTo(currentMs(), true); showPlaying(); clearTimeout(pollTimer); pollTimer = setTimeout(poll, 500); }
     else if (r.status === 404) startLast();   // Spotify is not open on any device any more: start it there
     else setStatus(await refusal(r, true));
+  } catch (e) { setStatus('No connection, try again.'); }
+};
+
+/* ---------------- karaoke (the user's request, 2026-12-20) ----------------
+   Spotify gives apps no access to the sound, so the singing cannot be taken out of a song. Instead 🎤 plays a
+   karaoke or instrumental version of the song from Spotify, from the same point, while the original song's
+   lyrics, translation and timing stay on the screen. 🎤 again goes back to the original song. */
+let karaoke = null;   // { origId, origUri, id } while a karaoke version plays
+
+function endKaraoke() { karaoke = null; $('karaokeBtn').setAttribute('aria-pressed', 'false'); }
+
+// The song's name without "(Remastered 2011)", " - Live" and the like, in lower case
+const baseName = s => (s || '').replace(/\s*[([].*?[)\]]/g, '').replace(/\s+-\s+.*$/, '').trim().toLowerCase();
+
+async function findKaraoke(name, artist, durationMs) {
+  const base = baseName(name);
+  const found = new Map();
+  for (const q of [base + ' ' + artist + ' karaoke', base + ' instrumental']) {
+    const r = await spotify('GET', 'search?type=track&limit=10&q=' + encodeURIComponent(q));
+    if (!r) return null;
+    if (!r.ok) continue;
+    for (const t of ((await r.json()).tracks || {}).items || []) {
+      const all = (t.name + ' ' + ((t.album || {}).name || '')).toLowerCase();
+      if (t.id !== play.trackId && t.uri && baseName(t.name).includes(base) && /karaoke|instrumental/.test(all)) found.set(t.id, t);
+    }
+  }
+  // the version closest in length to the original keeps the lyrics timing best
+  return [...found.values()].sort((a, b) => Math.abs(a.duration_ms - durationMs) - Math.abs(b.duration_ms - durationMs))[0] || null;
+}
+
+$('karaokeBtn').onclick = async () => {
+  if (play.trackId === null) return;
+  const at = Math.round(currentMs());
+  try {
+    if (karaoke) {   // back to the original song
+      const uri = karaoke.origUri;
+      const r = await spotify('PUT', 'me/player/play', { uris: [uri], position_ms: at });
+      if (!r) return;
+      if (!r.ok) return setStatus(await refusal(r, true));
+      endKaraoke();
+      flash('Back to the original song.');
+      return;
+    }
+    if (!play.uri) return;
+    setStatus('Looking for a karaoke version…');
+    const k = await findKaraoke($('title').textContent, ($('artist').textContent.split(',')[0] || '').trim(), play.duration);
+    if (!k) return setStatus('No karaoke version of this song on Spotify.');
+    karaoke = { origId: play.trackId, origUri: play.uri, id: k.id };
+    const r = await spotify('PUT', 'me/player/play', { uris: [k.uri], position_ms: Math.min(at, Math.max(0, (k.duration_ms || at) - 1000)) });
+    if (!r) { endKaraoke(); return; }
+    if (!r.ok) { endKaraoke(); return setStatus(await refusal(r, true)); }
+    $('karaokeBtn').setAttribute('aria-pressed', 'true');
+    flash('🎤 Karaoke: ' + k.name);
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, 800);
   } catch (e) { setStatus('No connection, try again.'); }
 };
 

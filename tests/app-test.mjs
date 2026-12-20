@@ -344,6 +344,34 @@ try {
   await page.click('#playBtn');
   await until(() => window.__fake.wake === 1);
 
+  // 5k. Karaoke: plays a karaoke version, keeps the original lyrics; 🎤 again goes back
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 30000, true));
+  await until(() => document.querySelector('#title').textContent === 'Paper Lanterns' && document.querySelector('#lyrics .he')?.textContent);
+  await setFake({ controls: [], playBodies: [], searchResults: [track('z1', 'Paper Moon (Karaoke)', 'Other', 190000),
+    track('k1', 'Paper Lanterns (Karaoke Version)', 'Karaoke Band', 201000), track('k2', 'Paper Lanterns - Instrumental', 'Karaoke Band', 260000)] });
+  const lyrBeforeK = (await calls('https://lrclib.net/')).length;
+  await new Promise(r => setTimeout(r, 2800));   // a poll reads the new position
+  await page.click('#karaokeBtn');
+  await until(() => (window.__fake.playBodies || []).length);
+  check('karaoke: plays the closest karaoke version, from the same point', await page.evaluate(() => {
+    const b = JSON.parse(window.__fake.playBodies[0]); return b.uris[0] === 'spotify:track:k1' && b.position_ms >= 30000; }));
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('k1', 'Paper Lanterns (Karaoke Version)', 'Karaoke Band', 201000), 31000, true));
+  await new Promise(r => setTimeout(r, 1500));
+  check('karaoke: the original lyrics stay, no new lyrics search', await page.evaluate(() => document.querySelector('#title').textContent === 'Paper Lanterns'
+    && document.querySelector('#karaokeBtn').getAttribute('aria-pressed') === 'true' && !!document.querySelector('#lyrics .he')?.textContent)
+    && (await calls('https://lrclib.net/')).length === lyrBeforeK);
+  await setFake({ playBodies: [] });
+  await page.click('#karaokeBtn');
+  await until(() => (window.__fake.playBodies || []).length);
+  check('karaoke off: back to the original song', await page.evaluate(() => JSON.parse(window.__fake.playBodies[0]).uris[0] === 'spotify:track:a1'
+    && document.querySelector('#karaokeBtn').getAttribute('aria-pressed') === 'false'));
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 32000, true));
+  await setFake({ searchResults: [track('z1', 'Paper Moon (Karaoke)', 'Other', 190000)], playBodies: [] });
+  await page.click('#karaokeBtn');
+  await until(() => document.querySelector('#status').textContent.includes('No karaoke version'));
+  check('karaoke: a clear message when there is none', await page.evaluate(() => !(window.__fake.playBodies || []).length));
+  await setFake({ searchResults: [], controls: [], playBodies: [] });
+
   // 5i. Show Hebrew only / English only, text size
   await page.click('#openSetup');
   await page.select('#viewMode', 'he');
