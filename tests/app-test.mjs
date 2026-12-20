@@ -357,12 +357,16 @@ try {
   check('saved translation reused (no Google call)', (await calls('https://translation.googleapis.com/')).length === before);
   check('"Saved translation ✓" shown for a song already translated', (await page.$eval('#status', e => e.textContent)) === 'Saved translation ✓');
 
-  // 7b. Another version of the same song (other track id, "(Remastered 2011)") reuses the saved translation
+  // 7b. Another version of the same song (another Spotify track) gets its own lyrics and translation
   await page.evaluate(l => { window.__fake.lyrics['Paper Lanterns (Remastered 2011)'] = l; }, SONG_A);
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a9', 'Paper Lanterns (Remastered 2011)', 'Test Band', 200000), 6000));
   await until(() => document.querySelector('#title').textContent.startsWith('Paper Lanterns (') && document.querySelector('#lyrics .he')?.textContent);
-  check('other version of a translated song: no Google call', (await calls('https://translation.googleapis.com/')).length === before);
-  check('...and it is saved under its own track too', await page.evaluate(() => !!localStorage.getItem('hebrewSpotify-tr-a9')));
+  check('another version of a song: translated for itself', (await calls('https://translation.googleapis.com/')).length > before);
+  check('...saved under its own track, lyrics too', await page.evaluate(() => !!localStorage.getItem('hebrewSpotify-tr-a9') && !!localStorage.getItem('hebrewSpotify-ly-a9')));
+  const lyrBefore = (await calls('https://lrclib.net/')).length;
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 6000));
+  await until(() => document.querySelector('#title').textContent === 'Paper Lanterns' && document.querySelector('#lyrics .he')?.textContent);
+  check('a song played before: its saved lyrics, no lyrics request', (await calls('https://lrclib.net/')).length === lyrBefore);
 
   // 8. Lyrics without timing
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('c3', 'No Timing', 'X', 100000), 1000));

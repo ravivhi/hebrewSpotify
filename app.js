@@ -91,7 +91,7 @@ $('openSetup2').onclick = () => openSetup(true);
 $('clearCache').onclick = () => {
   let n = 0;
   for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'tr-')) { localStorage.removeItem(k); n++; }
-  for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'trn-')) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'ly-')) localStorage.removeItem(k);
   $('setupMsg').textContent = `Cleared ${n} saved song${n === 1 ? '' : 's'}.`;
 };
 $('logout').onclick = () => { logout(); $('setupMsg').textContent = 'Disconnected.'; };
@@ -200,6 +200,7 @@ async function poll() {
     const token = await accessToken();
     if (!token) { show('connect'); return; }
     // Playback state: what is playing, where in the song, and the shuffle/repeat/volume settings
+    const sent = performance.now();
     const r = await fetch(API + 'me/player', { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) { store.del('access'); delay = 300; }
     else if (r.status === 429) { delay = (Number(r.headers.get('Retry-After')) || 5) * 1000; }
@@ -207,7 +208,7 @@ async function poll() {
     else if (!r.ok) { setStatus('Spotify error ' + r.status + ', trying again…'); delay = 5000; }
     else {
       const j = await r.json();
-      onPlayback(j);
+      onPlayback(j, (performance.now() - sent) / 2);
       if (!j.is_playing) delay = 2500;
     }
   } catch (e) {
@@ -233,7 +234,8 @@ function idle(text) {
   message(text);
 }
 
-function onPlayback(j) {
+// lag: about how old Spotify's position is when it arrives (half the request's round trip)
+function onPlayback(j, lag = 0) {
   play.shuffle = !!j.shuffle_state;
   play.repeat = j.repeat_state || 'off';
   const d = j.device || {};
@@ -244,8 +246,11 @@ function onPlayback(j) {
     return;
   }
   const t = j.item;
-  play.progress = j.progress_ms || 0;
-  play.at = performance.now();
+  // Spotify's position, moved on by the time the answer took to arrive. While the same song keeps playing,
+  // a difference under 0.35 s is network jitter: keep the running clock so the highlight does not jump back and forth.
+  const pos = (j.progress_ms || 0) + (j.is_playing ? lag : 0);
+  const steady = play.playing && j.is_playing && (t.id || t.uri) === play.trackId && Math.abs(pos - currentMs()) < 350;
+  if (!steady) { play.progress = pos; play.at = performance.now(); }
   play.playing = !!j.is_playing;
   play.duration = t.duration_ms || 0;
   if ((t.id || t.uri) !== play.trackId) loadTrack(t);
@@ -445,7 +450,7 @@ function songList(tracks) {
     listRow(ul, {
       image: smallImage(t.album && t.album.images), name: t.name,
       sub: (t.artists || []).map(a => a.name).join(', '),
-      badge: store.get('tr-' + (t.id || t.uri)) || store.get(songKey(t)) ? 'translated ✓' : '',
+      badge: store.get('tr-' + (t.id || t.uri)) ? 'translated ✓' : '',
       onClick: () => playSong(t),
     });
   }
@@ -643,7 +648,10 @@ async function findLyrics(track, artist, album, seconds) {
   const list = (await lrclib('search', { track_name: cleanTitle(track), artist_name: artist })) || [];
   const close = list.filter(x => Math.abs((x.duration || 0) - seconds) <= 5);
   const pool = close.length ? close : list;
-  return pool.find(x => x.syncedLyrics) || pool.find(x => x.plainLyrics || x.instrumental) || null;
+  const found = pool.find(x => x.syncedLyrics) || pool.find(x => x.plainLyrics || x.instrumental) || null;
+  // Lyrics of a version with another length (live, radio edit…): their timing may not fit this song
+  if (found && !close.length) found.otherVersion = true;
+  return found;
 }
 
 // LRC "[01:02.50] text" → [{t: 62500, en: 'text'}]; lines without text stay as gaps (instrumental breaks)
@@ -719,9 +727,16 @@ async function loadTrack(t) {
   loadLiked(my);
   message('Looking for the lyrics…');
 
-  let found;
+  // Every Spotify track keeps the lyrics found for it, so it always shows the same lyrics (and timing).
+  let found = readCache('ly-' + play.trackId);
   try {
-    found = await findLyrics(t.name, (t.artists[0] || {}).name || '', (t.album || {}).name || '', (t.duration_ms || 0) / 1000);
+    if (!found) {
+      found = await findLyrics(t.name, (t.artists[0] || {}).name || '', (t.album || {}).name || '', (t.duration_ms || 0) / 1000);
+      if (found && my === loadSeq) {
+        const keep = { syncedLyrics: found.syncedLyrics || null, plainLyrics: found.plainLyrics || null, instrumental: !!found.instrumental, otherVersion: !!found.otherVersion };
+        try { store.set('ly-' + play.trackId, JSON.stringify(keep)); } catch (e) { /* storage full: just not saved */ }
+      }
+    }
   } catch (e) {
     if (my === loadSeq) message('Could not reach the lyrics service.');
     return;
@@ -735,6 +750,9 @@ async function loadTrack(t) {
   play.lines = lines;
   play.synced = synced;
   renderLines();
+  // Shown when the status line has nothing else to say
+  const note = synced && found.otherVersion ? 'The lyrics found may be of another version of this song, so their timing may be off.' : '';
+  if (note) setStatus(note);
   if (!synced) setStatus('No timing for this song, showing all the lyrics.');
 
   const english = lines.map(l => l.en);
@@ -744,11 +762,12 @@ async function loadTrack(t) {
   }
   if (!synced) setStatus('No timing for this song. Translating…'); else setStatus('Translating…');
   try {
-    const res = await translate(play.trackId, songKey(t), english);
+    const res = await translate(play.trackId, english);
     if (my !== loadSeq) return;
     if (!res) { setStatus('This song is not in English, so it is not translated.'); return; }
     for (const l of play.lines) if (l.en && l.el) l.el.querySelector('.he').textContent = res.map[l.en] || '';
     if (!synced) setStatus('No timing for this song, showing all the lyrics.');
+    else if (note) setStatus(note);
     else if (res.saved) flash('Saved translation ✓');
     else setStatus('');
   } catch (e) {
@@ -812,44 +831,25 @@ async function googleTranslate(texts) {
   return j.data.translations;
 }
 
-// The same song by name: "artist|title" without additions like "(Remastered 2011)" or "- Live", so another
-// version of a song already translated (another album, a single, a remaster) reuses its translation.
-function songKey(t) {
-  const clean = s => (s || '').toLowerCase().replace(/\s*[([].*?[)\]]/g, '').replace(/\s+-\s+.*$/, '').replace(/\s+/g, ' ').trim();
-  return 'trn-' + clean(((t.artists || [])[0] || {}).name) + '|' + clean(t.name);
-}
-
 function readCache(key) {
   try { return JSON.parse(store.get(key) || 'null'); } catch (e) { return null; }
 }
 
-// Returns { map: {english line: hebrew line}, saved: true when nothing new was sent to Google },
+// Returns { map: {english line: hebrew line}, saved: true when it came from this song's saved translation },
 // or null when the song is not in English.
-// Saved translations are kept per Spotify track and per song name, and reused: only lines not translated yet
-// go to Google. Each different line is sent once (a chorus is paid for once). Without a saved translation the
-// first few lines go first, so a song in another language costs only those lines.
-async function translate(trackId, nameKey, english) {
+// Every Spotify track keeps its own translation (another version of the same song too: the user's choice).
+// Each different line is sent once (a chorus is paid for once). The first few lines go first,
+// so a song in another language costs only those lines.
+async function translate(trackId, english) {
   const cacheKey = 'tr-' + trackId;
-  const cached = readCache(cacheKey) || readCache(nameKey);
-  if (cached && cached.lang !== 'en') return null;
   const unique = [...new Set(english.filter(Boolean))];
-  const map = Object.assign({}, cached && cached.map);
-  const missing = unique.filter(l => !(l in map));
-  const save = () => {
-    const v = JSON.stringify({ lang: 'en', map });
-    store.set(cacheKey, v);
-    store.set(nameKey, v);
-  };
+  const cached = readCache(cacheKey);
   if (cached) {
-    if (missing.length) {
-      for (let i = 0; i < missing.length; i += 100) {
-        const chunk = missing.slice(i, i + 100);
-        (await googleTranslate(chunk)).forEach((tr, k) => { map[chunk[k]] = tr.translatedText; });
-      }
-    }
-    save();
-    return { map, saved: !missing.length };
+    if (cached.lang !== 'en') return null;
+    if (cached.map && unique.every(l => l in cached.map)) return { map: cached.map, saved: true };
   }
+  const map = {};
+  const save = () => store.set(cacheKey, JSON.stringify({ lang: 'en', map }));
   const langs = {};
   const add = (chunk, out) => out.forEach((tr, k) => {
     map[chunk[k]] = tr.translatedText;
@@ -942,6 +942,8 @@ async function start() {
   poll();
 }
 
+// v9 also saved translations by song name ('trn-…'); each track keeps its own now, so those are removed
+for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'trn-') || k.startsWith(PREFIX + 'sync-')) localStorage.removeItem(k);
 applyView();
 requestAnimationFrame(tick);
 start();
