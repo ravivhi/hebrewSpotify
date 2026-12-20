@@ -39,37 +39,57 @@ const fakeWorld = () => {
   const w = window.__fake = {
     playing: null,           // what currently-playing returns (null → 204)
     lyrics: {},              // track name → LRCLIB record
-    calls: [],               // every request: {url, body}
+    calls: [],               // every request: {url, body, method}
+    wake: 0,                 // screen wake locks held
     googleLang: 'en',
     expiredOnce: false,
   };
   const json = (status, obj, headers = {}) => new Response(obj === undefined ? null : JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: {
+    request: async () => { w.wake++; return { release: async () => { w.wake--; } }; } } });
+  const S = 'https://api.spotify.com/v1/';
   window.fetch = async (input, opts = {}) => {
     const url = String(input);
     const body = opts.body ? String(opts.body) : '';
-    w.calls.push({ url, body, auth: opts.headers && opts.headers.Authorization });
+    const method = opts.method || 'GET';
+    w.calls.push({ url, body, method, auth: opts.headers && opts.headers.Authorization });
     if (url.startsWith('https://accounts.spotify.com/api/token')) {
       const p = new URLSearchParams(body);
       if (p.get('grant_type') === 'authorization_code') return json(200, { access_token: 'A1', expires_in: 3600, refresh_token: 'R1' });
       if (p.get('grant_type') === 'refresh_token') return json(200, { access_token: 'A2', expires_in: 3600 });
       return json(400, { error: 'bad' });
     }
-    if (url.startsWith('https://api.spotify.com/v1/me/player/currently-playing')) {
+    if (url === S + 'me/player') {   // playback state
       if (w.expiredOnce) { w.expiredOnce = false; return json(401, { error: { status: 401 } }); }
       if (!w.playing) return new Response(null, { status: 204 });
-      return json(200, w.playing);
+      return json(200, { ...w.playing, shuffle_state: !!w.shuffle, repeat_state: w.repeat || 'off',
+        device: { volume_percent: w.volume ?? 50, supports_volume: w.supportsVolume ?? true } });
     }
+    if (url.startsWith(S + 'me/player/recently-played')) return json(200, { items: (w.recent || []).map(track => ({ track, played_at: '2026-12-20T08:00:00Z' })) });
+    if (url.startsWith(S + 'search?')) { w.searches = (w.searches || []).concat(url); return json(200, { tracks: { items: w.searchResults || [] } }); }
+    if (url.startsWith(S + 'me/library/contains?')) return json(200, [!!w.liked]);
+    if (url.startsWith(S + 'me/library?')) { w.liked = method === 'PUT'; return json(200, {}); }
+    if (url === S + 'me') return json(200, { id: 'me1', display_name: 'Me' });
+    if (url.startsWith(S + 'me/playlists')) return json(200, { items: w.playlists || [] });
+    const pl = url.match(/^https:\/\/api\.spotify\.com\/v1\/playlists\/([^/]+)\/items$/);
+    if (pl && method === 'POST') { w.added = (w.added || []).concat({ id: pl[1], body }); return json(201, { snapshot_id: 's1' }); }
     if (url.startsWith('https://lrclib.net/api/')) {
       const q = new URL(url).searchParams;
       const rec = w.lyrics[q.get('track_name')];
       if (url.includes('/api/get')) return rec ? json(200, rec) : json(404, { code: 404 });
       return json(200, rec ? [rec] : []);
     }
-    const ctl = url.match(/^https:\/\/api\.spotify\.com\/v1\/me\/player\/(pause|play|next|previous)$/);
+    const ctl = url.match(/^https:\/\/api\.spotify\.com\/v1\/me\/player\/(pause|play|next|previous|seek|shuffle|repeat|volume)(\?.*)?$/);
     if (ctl) {
-      w.controls = (w.controls || []).concat(opts.method + ' ' + ctl[1]);
+      w.controls = (w.controls || []).concat(method + ' ' + ctl[1] + (ctl[2] || ''));
+      if (body) w.playBodies = (w.playBodies || []).concat(body);
       if (w.controlError) return json(w.controlError.status, { error: { status: w.controlError.status, message: 'x', reason: w.controlError.reason } });
+      const q = new URLSearchParams(ctl[2] || '');
       if (w.playing && (ctl[1] === 'pause' || ctl[1] === 'play')) w.playing = { ...w.playing, is_playing: ctl[1] === 'play' };
+      if (w.playing && ctl[1] === 'seek') w.playing = { ...w.playing, progress_ms: Number(q.get('position_ms')) };
+      if (ctl[1] === 'shuffle') w.shuffle = q.get('state') === 'true';
+      if (ctl[1] === 'repeat') w.repeat = q.get('state');
+      if (ctl[1] === 'volume') w.volume = Number(q.get('volume_percent'));
       return new Response(null, { status: 204 });
     }
     if (url.startsWith('https://translate.googleapis.com/translate_a/single')) {
@@ -152,7 +172,7 @@ try {
   const au = new URL(authReq.url()).searchParams;
   check('authorize: client id + PKCE + scopes (incl. playback control)',
     au.get('client_id') === 'client123' && au.get('code_challenge_method') === 'S256' && au.get('code_challenge').length === 43
-    && au.get('redirect_uri') === base && au.get('scope').includes('user-read-currently-playing') && au.get('scope').includes('user-modify-playback-state'));
+    && au.get('redirect_uri') === base && au.get('scope').includes('user-read-currently-playing') && ['user-modify-playback-state', 'user-library-read', 'user-library-modify', 'user-read-recently-played', 'playlist-read-private', 'playlist-modify-private', 'playlist-modify-public'].every(x => au.get('scope').split(' ').includes(x)));
   const state = au.get('state');
 
   // 3. Back from Spotify with a code
@@ -213,6 +233,117 @@ try {
   await until(() => document.getElementById('status').textContent.includes('Open Spotify'));
   check('no active device: clear message', true);
   await setFake({ controlError: null });
+
+  // 5c. Tap a line → jump there; hold a word → its translation in a bubble (no jump)
+  const centre = sel => page.$eval(sel, e => e.scrollIntoView({ block: 'center' }));   // not under the sticky header
+  await centre('#lyrics .line[data-i="0"]');
+  await page.click('#lyrics .line[data-i="0"] .he');
+  await until(() => (window.__fake.controls || []).includes('PUT seek?position_ms=5000'));
+  check('tap a line → seek to its time', true);
+  const word = '#lyrics .line[data-i="1"] .en .w:nth-of-type(2)';
+  check('lyric words are in their own spans', (await page.$eval(word, e => e.textContent)) === 'send');
+  await centre(word);
+  await page.hover(word);
+  await page.mouse.down();
+  await new Promise(r => setTimeout(r, 650));
+  await page.mouse.up();
+  await until(() => !document.getElementById('wordTip').hidden && document.querySelector('#wordTip .w-he').textContent === 'עב: send');
+  check('hold a word → bubble with its Hebrew translation', true);
+  check('holding a word does not jump the song', !(await page.evaluate(() => window.__fake.controls.includes('PUT seek?position_ms=9500'))));
+  await page.screenshot({ path: path.join(shots, '4-word.png') });
+  await page.click('#title');
+  await until(() => document.getElementById('wordTip').hidden);
+  check('tapping elsewhere closes the bubble', true);
+  await centre('#lyrics .line[data-i="2"]');
+  await page.click('#lyrics .line[data-i="2"] .en .w', { button: 'right' });
+  await until(() => !document.getElementById('wordTip').hidden && document.querySelector('#wordTip .w-he').textContent === 'עב: Hold');
+  check('right-click a word works too', true);
+  await page.click('#title');
+
+  // 5d. Shuffle, repeat, volume
+  await page.click('#shuffleBtn');
+  await until(() => window.__fake.controls.includes('PUT shuffle?state=true') && document.getElementById('shuffleBtn').getAttribute('aria-pressed') === 'true');
+  check('shuffle on', true);
+  await page.click('#repeatBtn');
+  await until(() => window.__fake.controls.includes('PUT repeat?state=context') && document.getElementById('repeatBtn').getAttribute('aria-pressed') === 'true');
+  await page.click('#repeatBtn');
+  await until(() => window.__fake.controls.includes('PUT repeat?state=track') && document.getElementById('repeatBtn').classList.contains('one'));
+  check('repeat: off → all → this song', true);
+  await page.click('#repeatBtn');
+  await until(() => window.__fake.controls.includes('PUT repeat?state=off'));
+  check('volume button shown when the device allows it', await page.$eval('#volBtn', e => !e.hidden));
+  await page.click('#volBtn');
+  await page.$eval('#volume', e => { e.value = 30; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); });
+  await until(() => window.__fake.controls.includes('PUT volume?volume_percent=30'));
+  check('volume slider sets the volume', true);
+  await setFake({ supportsVolume: false });
+  await until(() => document.getElementById('volBtn').hidden && document.getElementById('volumeRow').hidden);
+  check('no volume button on a device that does not allow it', true);
+  await setFake({ supportsVolume: true });
+
+  // 5e. ♡ Liked Songs
+  check('heart is empty for a song not in Liked Songs', (await page.$eval('#likeBtn', e => e.getAttribute('aria-pressed'))) === 'false');
+  await page.click('#likeBtn');
+  await until(() => document.getElementById('likeBtn').getAttribute('aria-pressed') === 'true');
+  check('♡ saves with PUT /me/library?uris=…', (await calls('https://api.spotify.com/v1/me/library?')).some(c => c.method === 'PUT' && c.url.endsWith('uris=spotify%3Atrack%3Aa1')));
+  await page.click('#likeBtn');
+  await until(() => document.getElementById('likeBtn').getAttribute('aria-pressed') === 'false');
+  check('♡ again removes with DELETE', (await calls('https://api.spotify.com/v1/me/library?')).some(c => c.method === 'DELETE'));
+
+  // 5f. Add to a playlist: only the user's own and collaborative playlists
+  await setFake({ playlists: [{ id: 'p1', name: 'Mine', owner: { id: 'me1' }, images: [] },
+    { id: 'p2', name: 'Theirs', owner: { id: 'x' } }, { id: 'p3', name: 'Shared', owner: { id: 'x' }, collaborative: true }] });
+  await page.click('#addBtn');
+  await until(() => !document.getElementById('lists').hidden && document.querySelectorAll('#playlists li').length === 2);
+  check('playlist list: own + collaborative only', (await page.$$eval('#playlists .name', ns => ns.map(n => n.textContent).join(','))) === 'Mine,Shared');
+  await page.screenshot({ path: path.join(shots, '5-playlists.png') });
+  await page.click('#playlists li button');
+  await until(() => !document.getElementById('player').hidden && (window.__fake.added || []).length === 1);
+  const added = await page.evaluate(() => window.__fake.added[0]);
+  check('song added with POST /playlists/{id}/items', added.id === 'p1' && JSON.parse(added.body).uris[0] === 'spotify:track:a1');
+  check('"Added to Mine." shown', (await page.$eval('#status', e => e.textContent)) === 'Added to Mine.');
+
+  // 5g. Find a song: recently played (each once, translated ones marked), search, play
+  await setFake({ recent: [track('b2', 'Second Song', 'Other Band', 180000), track('b2', 'Second Song', 'Other Band', 180000), track('a1', 'Paper Lanterns', 'Test Band', 200000)],
+    searchResults: [track('c3', 'No Timing', 'X', 100000)] });
+  await page.click('#findBtn');
+  await until(() => !document.getElementById('find').hidden && document.querySelectorAll('#results li').length === 2);
+  check('recently played: each song once, translated one marked',
+    (await page.$$eval('#results li', ls => ls.map(l => l.querySelector('.name').textContent + (l.querySelector('.badge') ? '✓' : '')).join(','))) === 'Second Song,Paper Lanterns✓');
+  await page.goBack();
+  await until(() => document.getElementById('find').hidden && !document.getElementById('player').hidden);
+  check('Back closes Find', true);
+  await page.click('#findBtn');
+  await page.type('#query', 'no timing');
+  await until(() => document.getElementById('findTitle').hidden && document.querySelectorAll('#results li').length === 1);
+  check('search asks Spotify for at most 10 tracks', (await page.evaluate(() => window.__fake.searches.at(-1))).includes('limit=10'));
+  await page.screenshot({ path: path.join(shots, '6-find.png') });
+  await page.click('#results li button');
+  await until(() => !document.getElementById('player').hidden && (window.__fake.playBodies || []).some(b => b.includes('spotify:track:c3')));
+  check('tapping a song plays it (PUT /me/player/play with its uri)', true);
+
+  // 5h. Screen stays on while playing, not while paused
+  await until(() => window.__fake.wake === 1);
+  check('screen kept on while playing', true);
+  await page.click('#playBtn');
+  await until(() => window.__fake.wake === 0);
+  check('screen released when paused', true);
+  await page.click('#playBtn');
+  await until(() => window.__fake.wake === 1);
+
+  // 5i. Show Hebrew only / English only, text size
+  await page.click('#openSetup');
+  await page.select('#viewMode', 'he');
+  check('Hebrew only: English lines hidden', await page.evaluate(() => document.body.classList.contains('view-he')
+    && getComputedStyle(document.querySelector('#lyrics .line .en')).display === 'none' && getComputedStyle(document.querySelector('#lyrics .line .he')).display !== 'none'));
+  await page.select('#viewMode', 'en');
+  check('English only: Hebrew lines hidden', await page.evaluate(() => getComputedStyle(document.querySelector('#lyrics .line .he')).display === 'none'));
+  await page.select('#viewMode', 'both');
+  await page.$eval('#textSize', e => { e.value = 130; e.dispatchEvent(new Event('input')); });
+  check('text size 130%', await page.evaluate(() => document.getElementById('lyrics').style.getPropertyValue('--scale') === '1.3' && localStorage.getItem('hebrewSpotify-size') === '130'));
+  await page.$eval('#textSize', e => { e.value = 100; e.dispatchEvent(new Event('input')); });
+  await page.click('#cancelSetup');
+  await until(() => !document.getElementById('player').hidden);
 
   // 6. Next song
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('b2', 'Second Song', 'Other Band', 180000), 3000));
@@ -307,6 +438,7 @@ try {
     window.__nativeHttp = [];
     window.Capacitor = { isNativePlatform: () => true, Plugins: { SpotifyAuth: {
       login: async opts => { window.__native.push(opts); return { accessToken: 'NA1', expiresIn: 3600, refreshToken: 'NR1' }; },
+      keepAwake: async o => { window.__awake = o.on; },
     }, CapacitorHttp: {   // stands in for Capacitor's native HTTP: answers from the fake world's fetch
       request: async o => { window.__nativeHttp.push(o.url); window.__nativeUA = o.headers && o.headers['User-Agent'];
         if (window.__googleSorry) return { status: 200, data: '<!DOCTYPE html><html>sorry</html>' };
@@ -334,6 +466,9 @@ try {
   check('app: translation goes through native HTTP and shows Hebrew', true);
   check('app: native translate sends the WebView User-Agent (not Dalvik)',
     await app.evaluate(() => window.__nativeUA === navigator.userAgent && !!navigator.userAgent));
+  await app.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 16000, true));
+  await app.waitForFunction(() => window.__awake === true, { timeout: 4000 });
+  check('app: keeps the screen on through the native plugin while playing', await app.evaluate(() => window.__fake.wake === 0));
   // phone Back closes the settings screen instead of leaving the app
   await app.click('#openSetup');
   check('app: settings open', await app.$eval('#setup', e => !e.hidden));

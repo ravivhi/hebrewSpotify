@@ -1,7 +1,7 @@
 // Hebrew Lyrics for Spotify
 // - Spotify Web API (Authorization Code + PKCE, no server): what is playing and where in the song.
 // - LRCLIB (lrclib.net, free, no key): the lyrics, with a time stamp per line when it has one.
-// - Google Cloud Translation v2: every lyric line into Hebrew, once, when the song starts.
+// - Google Translate: every lyric line into Hebrew, once, when the song starts (and single words on a long press).
 //   Translations are saved per song in localStorage, so a song is only paid for once.
 // Everything the user enters (Client ID, Google key) stays in this browser's localStorage.
 'use strict';
@@ -15,9 +15,14 @@ const store = {
 // The Spotify app "Hebrew Lyrics" (developer.spotify.com). A Client ID is public (PKCE, no secret); it can be changed in settings.
 const DEFAULT_CLIENT_ID = '3e269e58b30a4d5ca278541b7785b871';
 const clientId = () => store.get('clientId') || DEFAULT_CLIENT_ID;
-// user-modify-playback-state: the pause/play and previous/next buttons (Spotify allows them on Premium only).
-// The scopes a login was made with are saved ('scopes'); a login made with fewer must connect again once.
-const SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state';
+// What the app may do with the Spotify account:
+// - read what is playing (and shuffle/repeat/volume), control playback (Premium only on Spotify's side),
+// - the ♡ button (Liked Songs), recently played songs, adding the song to one of the user's playlists.
+// The scopes a login was made with are saved ('scopes'); a login made with other scopes must connect again once.
+const SCOPES = ['user-read-currently-playing', 'user-read-playback-state', 'user-modify-playback-state',
+  'user-library-read', 'user-library-modify', 'user-read-recently-played',
+  'playlist-read-private', 'playlist-read-collaborative', 'playlist-modify-private', 'playlist-modify-public'].join(' ');
+const API = 'https://api.spotify.com/v1/';
 const LEAD_MS = 150;                        // show a line a moment early: the position Spotify reports is already a bit old
 const $ = id => document.getElementById(id);
 // In the Android app (Capacitor) the login goes through Spotify's auth library (SpotifyAuthPlugin.java),
@@ -29,8 +34,21 @@ const redirectUri = () => NATIVE ? NATIVE_REDIRECT : location.origin + location.
 /* ---------------- screens ---------------- */
 
 function show(id) {
-  for (const s of ['setup', 'connect', 'player']) $(s).hidden = s !== id;
+  for (const s of ['setup', 'connect', 'player', 'find', 'lists']) $(s).hidden = s !== id;
+  if (id !== 'player') { keepAwake(false); hideWordTip(); }
 }
+
+// Settings, Find a song and Add to a playlist each get their own history entry, so the phone's Back button
+// (and the browser's) closes them instead of leaving the app.
+const OVERLAYS = ['setup', 'find', 'lists'];
+function pushOverlay(name) {
+  if (!(history.state && history.state.overlay)) history.pushState({ overlay: name }, '');
+}
+function leaveOverlay() {
+  if (history.state && history.state.overlay) history.back();   // popstate below calls start()
+  else start();
+}
+window.addEventListener('popstate', () => { if (OVERLAYS.some(id => !$(id).hidden)) start(); });
 
 function openSetup(fromApp) {
   $('clientId').value = clientId();
@@ -39,17 +57,23 @@ function openSetup(fromApp) {
   $('cancelSetup').hidden = !fromApp;
   $('setupExtra').hidden = !fromApp;
   $('setupMsg').textContent = '';
+  $('viewMode').value = store.get('view') || 'both';
+  $('textSize').value = store.get('size') || 100;
   show('setup');
-  // The settings screen gets its own history entry, so the phone's Back button (and the browser's) closes it
-  // instead of leaving the app.
-  if (!(history.state && history.state.setup)) history.pushState({ setup: true }, '');
+  pushOverlay('setup');
 }
 
-function leaveSetup() {
-  if (history.state && history.state.setup) history.back();   // popstate below calls start()
-  else start();
+// Show English + Hebrew / Hebrew only / English only, and the lyrics' text size: they apply right away.
+function applyView() {
+  const mode = store.get('view') || 'both';
+  document.body.classList.toggle('view-he', mode === 'he');
+  document.body.classList.toggle('view-en', mode === 'en');
+  const size = Number(store.get('size')) || 100;
+  $('lyrics').style.setProperty('--scale', String(size / 100));
+  $('sizeVal').textContent = size + '%';
 }
-window.addEventListener('popstate', () => { if (!$('setup').hidden) start(); });
+$('viewMode').onchange = () => { store.set('view', $('viewMode').value); applyView(); };
+$('textSize').oninput = () => { store.set('size', $('textSize').value); applyView(); };
 
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
@@ -58,9 +82,9 @@ $('saveSetup').onclick = () => {
   if (id !== clientId()) logout();   // tokens belong to the old Client ID
   store.set('clientId', id);
   if (key) store.set('googleKey', key); else store.del('googleKey');
-  leaveSetup();
+  leaveOverlay();
 };
-$('cancelSetup').onclick = () => leaveSetup();
+$('cancelSetup').onclick = () => leaveOverlay();
 for (const id of ['clientId', 'googleKey']) $(id).addEventListener('input', () => { $('setupMsg').textContent = ''; });
 $('openSetup').onclick = () => openSetup(true);
 $('openSetup2').onclick = () => openSetup(true);
@@ -157,10 +181,16 @@ async function accessToken() {
 
 /* ---------------- what is playing ---------------- */
 
-const play = { trackId: null, progress: 0, at: 0, playing: false, duration: 0, lines: [], synced: false, current: -1 };
-let pollTimer = 0, loadSeq = 0, userScrollUntil = 0;
+const play = { trackId: null, uri: null, progress: 0, at: 0, playing: false, duration: 0, lines: [], synced: false, current: -1,
+  shuffle: false, repeat: 'off', canVolume: false, liked: null };
+let pollTimer = 0, loadSeq = 0, userScrollUntil = 0, flashTimer = 0, volDragUntil = 0;
 
-function setStatus(text) { $('status').textContent = text || ''; }
+function setStatus(text) { clearTimeout(flashTimer); $('status').textContent = text || ''; }
+// A short confirmation that goes away by itself
+function flash(text) {
+  setStatus(text);
+  flashTimer = setTimeout(() => { if ($('status').textContent === text) $('status').textContent = ''; }, 3000);
+}
 
 async function poll() {
   clearTimeout(pollTimer);
@@ -168,7 +198,8 @@ async function poll() {
   try {
     const token = await accessToken();
     if (!token) { show('connect'); return; }
-    const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: { Authorization: 'Bearer ' + token } });
+    // Playback state: what is playing, where in the song, and the shuffle/repeat/volume settings
+    const r = await fetch(API + 'me/player', { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) { store.del('access'); delay = 300; }
     else if (r.status === 429) { delay = (Number(r.headers.get('Retry-After')) || 5) * 1000; }
     else if (r.status === 204) { idle('Nothing is playing on Spotify right now.'); delay = 3000; }
@@ -187,20 +218,26 @@ async function poll() {
 
 function idle(text) {
   play.playing = false;
-  showPlaying();
   if (play.trackId !== null) {
     play.trackId = null;
+    play.uri = null;
     loadSeq++;
     $('title').textContent = '…';
     $('artist').textContent = '';
     $('art').removeAttribute('src');
     $('barFill').style.width = '0';
   }
+  showPlaying();
   setStatus('');
   message(text);
 }
 
 function onPlayback(j) {
+  play.shuffle = !!j.shuffle_state;
+  play.repeat = j.repeat_state || 'off';
+  const d = j.device || {};
+  play.canVolume = d.supports_volume !== false && typeof d.volume_percent === 'number';
+  if (play.canVolume && Date.now() > volDragUntil) $('volume').value = d.volume_percent;
   if (!j.item || j.currently_playing_type !== 'track') {
     idle(j.currently_playing_type === 'episode' ? 'A podcast is playing. Lyrics are for songs only.' : 'Nothing is playing on Spotify right now.');
     return;
@@ -214,59 +251,376 @@ function onPlayback(j) {
   showPlaying();
 }
 
-/* ---------------- pause/play, previous/next ---------------- */
+/* ---------------- Spotify Web API ---------------- */
+
+// Calls the Spotify Web API. If the token expired between polls (401), refreshes it once and tries again.
+// Returns the Response, or null when the user is no longer logged in (the Connect screen is then shown).
+async function spotify(method, path, body) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await accessToken();
+    if (!token) { show('connect'); return null; }
+    const opts = { method, headers: { Authorization: 'Bearer ' + token } };
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    const r = await fetch(API + path, opts);
+    if (r.status !== 401 || attempt) return r;
+    store.del('access');
+  }
+}
+
+// A short, clear sentence for a refused request. Playback control needs Spotify Premium (403 PREMIUM_REQUIRED).
+async function refusal(r, playback) {
+  const j = await r.json().catch(() => ({}));
+  const reason = j.error && j.error.reason;
+  if (reason === 'PREMIUM_REQUIRED' || (playback && r.status === 403 && !reason)) return 'That needs Spotify Premium.';
+  if (reason === 'VOLUME_CONTROL_DISALLOW') return 'This device does not let apps change its volume.';
+  if (reason === 'NO_ACTIVE_DEVICE' || (playback && r.status === 404)) return 'Open Spotify on one of your devices first.';
+  if (r.status === 429) return 'Spotify is busy, try again in a moment.';
+  return 'Spotify did not accept that (' + ((j.error && j.error.message) || r.status) + ').';
+}
+
+/* ---------------- playback: pause/play, previous/next, seek, shuffle, repeat, volume ---------------- */
 
 // Where the song is now: Spotify's last answer plus the time since, while playing.
 function currentMs() { return play.progress + (play.playing ? performance.now() - play.at : 0); }
+
+const canSave = () => !!play.uri && play.uri.startsWith('spotify:track:');
 
 function showPlaying() {
   const b = $('playBtn');
   b.classList.toggle('paused', !play.playing);
   b.setAttribute('aria-label', play.playing ? 'Pause' : 'Play');
-  for (const id of ['playBtn', 'prevBtn', 'nextBtn']) $(id).disabled = play.trackId === null;
+  const none = play.trackId === null;
+  for (const id of ['playBtn', 'prevBtn', 'nextBtn', 'shuffleBtn', 'repeatBtn']) $(id).disabled = none;
+  for (const id of ['likeBtn', 'addBtn']) $(id).disabled = none || !canSave();
+  $('shuffleBtn').setAttribute('aria-pressed', String(play.shuffle));
+  const rb = $('repeatBtn');
+  rb.setAttribute('aria-pressed', String(play.repeat !== 'off'));
+  rb.classList.toggle('one', play.repeat === 'track');
+  rb.setAttribute('aria-label', 'Repeat: ' + (play.repeat === 'track' ? 'this song' : play.repeat === 'context' ? 'on' : 'off'));
+  $('volBtn').hidden = !play.canVolume;
+  if (!play.canVolume) $('volumeRow').hidden = true;
+  keepAwake(!none && play.playing && !$('player').hidden);
 }
 
-const CONTROLS = {
-  pause: ['PUT', 'pause'], play: ['PUT', 'play'], next: ['POST', 'next'], previous: ['POST', 'previous'],
-};
-
-async function control(action) {
-  const [method, path] = CONTROLS[action];
+// Sends a playback command (Spotify Premium only). `after` updates the screen right away when Spotify accepts;
+// a poll soon after shows Spotify's real state.
+async function control(method, path, body, after) {
   try {
-    let token = await accessToken();
-    if (!token) { show('connect'); return; }
-    let r = await fetch('https://api.spotify.com/v1/me/player/' + path, { method, headers: { Authorization: 'Bearer ' + token } });
-    if (r.status === 401) {   // expired between polls: refresh once and try again
-      store.del('access');
-      token = await accessToken();
-      if (!token) { show('connect'); return; }
-      r = await fetch('https://api.spotify.com/v1/me/player/' + path, { method, headers: { Authorization: 'Bearer ' + token } });
-    }
-    if (r.ok) {
-      if (action === 'pause' || action === 'play') {
-        play.progress = currentMs();
-        play.at = performance.now();
-        play.playing = action === 'play';
-        showPlaying();
-      }
-      setStatus('');
-    } else {
-      const j = await r.json().catch(() => ({}));
-      const reason = j.error && j.error.reason;
-      setStatus(reason === 'PREMIUM_REQUIRED' || r.status === 403 && !reason ? 'Pause/play and skipping need Spotify Premium.'
-        : r.status === 404 ? 'Open Spotify on one of your devices first.'
-        : 'Spotify did not accept that (' + r.status + ').');
-    }
+    const r = await spotify(method, 'me/player/' + path, body);
+    if (!r) return;
+    if (r.ok) { setStatus(''); if (after) after(); }
+    else setStatus(await refusal(r, true));
   } catch (e) {
     setStatus('No connection, try again.');
+  } finally {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, 500);
   }
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(poll, 500);   // show Spotify's real state soon after
 }
 
-$('playBtn').onclick = () => control(play.playing ? 'pause' : 'play');
-$('prevBtn').onclick = () => control('previous');
-$('nextBtn').onclick = () => control('next');
+function moveTo(ms, playing) {
+  play.progress = ms;
+  play.at = performance.now();
+  if (playing !== undefined) play.playing = playing;
+}
+
+$('playBtn').onclick = () => {
+  const to = !play.playing;
+  control('PUT', to ? 'play' : 'pause', undefined, () => { moveTo(currentMs(), to); showPlaying(); });
+};
+$('prevBtn').onclick = () => control('POST', 'previous');
+$('nextBtn').onclick = () => control('POST', 'next');
+$('shuffleBtn').onclick = () => {
+  const to = !play.shuffle;
+  control('PUT', 'shuffle?state=' + to, undefined, () => { play.shuffle = to; showPlaying(); });
+};
+$('repeatBtn').onclick = () => {   // off → the whole album/playlist → this song → off
+  const to = { off: 'context', context: 'track', track: 'off' }[play.repeat] || 'off';
+  control('PUT', 'repeat?state=' + to, undefined, () => { play.repeat = to; showPlaying(); });
+};
+$('volBtn').onclick = () => { $('volumeRow').hidden = !$('volumeRow').hidden; };
+$('volume').addEventListener('input', () => { volDragUntil = Date.now() + 3000; });
+$('volume').addEventListener('change', () => {
+  volDragUntil = Date.now() + 3000;
+  control('PUT', 'volume?volume_percent=' + $('volume').value);
+});
+
+function seek(ms) {
+  store.set('tipSeen', '1');
+  $('tip').hidden = true;
+  userScrollUntil = 0;
+  control('PUT', 'seek?position_ms=' + ms, undefined, () => moveTo(ms));
+}
+
+/* ---------------- keep the screen on while a song is playing ---------------- */
+
+// Web: the Screen Wake Lock API. Android app: the window's FLAG_KEEP_SCREEN_ON (SpotifyAuthPlugin.keepAwake).
+let awake = false, wakeLock = null;
+async function keepAwake(on) {
+  if (on === awake) return;
+  awake = on;
+  try {
+    if (NATIVE) { if (NATIVE.SpotifyAuth && NATIVE.SpotifyAuth.keepAwake) await NATIVE.SpotifyAuth.keepAwake({ on }); return; }
+    if (on && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch (e) { /* not allowed here: the screen just follows its normal timeout */ }
+}
+
+/* ---------------- ♡ Liked Songs ---------------- */
+
+function showLiked() {
+  const b = $('likeBtn');
+  b.setAttribute('aria-pressed', String(!!play.liked));
+  b.setAttribute('aria-label', play.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs');
+}
+
+async function loadLiked(my) {
+  play.liked = null;
+  showLiked();
+  if (!canSave()) return;
+  try {
+    const r = await spotify('GET', 'me/library/contains?uris=' + encodeURIComponent(play.uri));
+    if (my !== loadSeq || !r || !r.ok) return;
+    const j = await r.json();
+    play.liked = Array.isArray(j) && !!j[0];
+    showLiked();
+  } catch (e) { /* the button just stays empty */ }
+}
+
+$('likeBtn').onclick = async () => {
+  if (!canSave()) return;
+  const to = !play.liked, uri = play.uri;
+  try {
+    const r = await spotify(to ? 'PUT' : 'DELETE', 'me/library?uris=' + encodeURIComponent(uri));
+    if (!r) return;
+    if (!r.ok) { setStatus(await refusal(r)); return; }
+    if (uri !== play.uri) return;
+    play.liked = to;
+    showLiked();
+    flash(to ? 'Saved to your Liked Songs.' : 'Removed from your Liked Songs.');
+  } catch (e) { setStatus('No connection, try again.'); }
+};
+
+/* ---------------- song lists: find a song / add to a playlist ---------------- */
+
+function smallImage(images, min = 64) {
+  const imgs = images || [];
+  const img = imgs.slice().sort((a, b) => a.width - b.width).find(i => i.width >= min) || imgs[0];
+  return img ? img.url : null;
+}
+
+// One row: picture, name, a smaller line under it, and an optional badge on the right.
+function listRow(ul, { image, name, sub, badge, onClick }) {
+  const li = document.createElement('li'), b = document.createElement('button');
+  if (image) { const i = document.createElement('img'); i.src = image; i.alt = ''; b.append(i); }
+  else { const n = document.createElement('span'); n.className = 'noimg'; b.append(n); }
+  const txt = document.createElement('span'); txt.className = 'txt';
+  const n = document.createElement('div'); n.className = 'name'; n.textContent = name;
+  const u = document.createElement('div'); u.className = 'sub'; u.textContent = sub || '';
+  txt.append(n, u);
+  b.append(txt);
+  if (badge) { const g = document.createElement('span'); g.className = 'badge'; g.textContent = badge; b.append(g); }
+  b.onclick = onClick;
+  li.append(b);
+  ul.append(li);
+}
+
+let searchTimer = 0, searchSeq = 0;
+
+function openFind() {
+  $('query').value = '';
+  show('find');
+  pushOverlay('find');
+  showRecent();
+}
+$('findBtn').onclick = openFind;
+$('closeFind').onclick = () => leaveOverlay();
+$('query').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 350); });
+
+function songList(tracks) {
+  const ul = $('results');
+  ul.innerHTML = '';
+  for (const t of tracks) {
+    listRow(ul, {
+      image: smallImage(t.album && t.album.images), name: t.name,
+      sub: (t.artists || []).map(a => a.name).join(', '),
+      badge: store.get('tr-' + (t.id || t.uri)) ? 'translated ✓' : '',
+      onClick: () => playSong(t),
+    });
+  }
+}
+
+// What the search box shows when it is empty: the songs played lately, each once
+async function showRecent() {
+  const my = ++searchSeq;
+  $('findTitle').hidden = false;
+  $('results').innerHTML = '';
+  $('findMsg').textContent = 'Loading…';
+  try {
+    const r = await spotify('GET', 'me/player/recently-played?limit=30');
+    if (my !== searchSeq || !r) return;
+    if (!r.ok) { $('findMsg').textContent = await refusal(r); return; }
+    const j = await r.json();
+    const seen = new Set(), tracks = [];
+    for (const it of j.items || []) {
+      const t = it.track;
+      if (t && !seen.has(t.id || t.uri)) { seen.add(t.id || t.uri); tracks.push(t); }
+    }
+    $('findMsg').textContent = tracks.length ? '' : 'Nothing played lately.';
+    songList(tracks);
+  } catch (e) { if (my === searchSeq) $('findMsg').textContent = 'No connection, try again.'; }
+}
+
+async function runSearch() {
+  const q = $('query').value.trim();
+  if (!q) return showRecent();
+  const my = ++searchSeq;
+  $('findTitle').hidden = true;
+  $('findMsg').textContent = 'Searching…';
+  try {
+    // Spotify allows at most 10 results per search (since February 2026)
+    const r = await spotify('GET', 'search?type=track&limit=10&q=' + encodeURIComponent(q));
+    if (my !== searchSeq || !r) return;
+    if (!r.ok) { $('findMsg').textContent = await refusal(r); return; }
+    const j = await r.json();
+    const tracks = ((j.tracks && j.tracks.items) || []).filter(Boolean);
+    $('findMsg').textContent = tracks.length ? '' : 'No songs found.';
+    songList(tracks);
+  } catch (e) { if (my === searchSeq) $('findMsg').textContent = 'No connection, try again.'; }
+}
+
+async function playSong(t) {
+  $('findMsg').textContent = 'Starting…';
+  try {
+    const r = await spotify('PUT', 'me/player/play', { uris: [t.uri] });
+    if (!r) return;
+    if (!r.ok) { $('findMsg').textContent = await refusal(r, true); return; }
+    leaveOverlay();
+  } catch (e) { $('findMsg').textContent = 'No connection, try again.'; }
+}
+
+let me = null;   // the user's Spotify id: only their own (or collaborative) playlists can take a song
+
+async function openLists() {
+  if (!canSave()) return;
+  const uri = play.uri, title = $('title').textContent;
+  show('lists');
+  pushOverlay('lists');
+  const ul = $('playlists');
+  ul.innerHTML = '';
+  $('listsMsg').textContent = 'Loading your playlists…';
+  try {
+    if (!me) {
+      const r = await spotify('GET', 'me');
+      if (!r) return;
+      if (r.ok) me = await r.json();
+    }
+    const r = await spotify('GET', 'me/playlists?limit=50');
+    if (!r) return;
+    if (!r.ok) { $('listsMsg').textContent = await refusal(r); return; }
+    const j = await r.json();
+    const mine = (j.items || []).filter(p => p && (p.collaborative || !me || (p.owner && p.owner.id === me.id)));
+    $('listsMsg').textContent = mine.length ? 'Add "' + title + '" to:' : 'You have no playlists you can add songs to.';
+    for (const p of mine) {
+      listRow(ul, { image: smallImage(p.images), name: p.name, sub: p.collaborative ? 'Collaborative' : '', onClick: () => addTo(p, uri) });
+    }
+  } catch (e) { $('listsMsg').textContent = 'No connection, try again.'; }
+}
+$('addBtn').onclick = openLists;
+$('closeLists').onclick = () => leaveOverlay();
+
+async function addTo(p, uri) {
+  $('listsMsg').textContent = 'Adding…';
+  try {
+    const r = await spotify('POST', 'playlists/' + encodeURIComponent(p.id) + '/items', { uris: [uri] });
+    if (!r) return;
+    if (!r.ok) { $('listsMsg').textContent = await refusal(r); return; }
+    leaveOverlay();
+    flash('Added to ' + p.name + '.');
+  } catch (e) { $('listsMsg').textContent = 'No connection, try again.'; }
+}
+
+/* ---------------- lyrics: tap a line to jump there, hold a word to translate it ---------------- */
+
+let holdTimer = 0, holdFrom = null, heldWord = false, tipAt = 0;
+const wordCache = {};
+
+$('lyrics').addEventListener('pointerdown', e => {
+  heldWord = false;
+  const w = e.target.closest('.w');
+  if (!w) return;
+  holdFrom = { x: e.clientX, y: e.clientY };
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { heldWord = true; showWord(w); }, 450);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('lyrics').addEventListener(ev, () => clearTimeout(holdTimer));
+$('lyrics').addEventListener('pointermove', e => {
+  if (holdFrom && Math.hypot(e.clientX - holdFrom.x, e.clientY - holdFrom.y) > 10) clearTimeout(holdTimer);
+});
+$('lyrics').addEventListener('contextmenu', e => {   // right-click, or a long press where the browser reports one
+  const w = e.target.closest('.w');
+  if (!w) return;
+  e.preventDefault();
+  clearTimeout(holdTimer);
+  if (!$('wordTip').hidden && w.classList.contains('held')) return;
+  heldWord = true;
+  showWord(w);
+});
+$('lyrics').addEventListener('click', e => {
+  if (heldWord) { heldWord = false; return; }   // that was a long press on a word
+  const line = e.target.closest('.line');
+  if (!line || !play.synced) return;
+  const l = play.lines[Number(line.dataset.i)];
+  if (l && l.t != null) seek(l.t);
+});
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#wordTip') && !e.target.closest('.w.held')) hideWordTip(); }, true);
+addEventListener('scroll', () => { if (Date.now() - tipAt > 400) hideWordTip(); }, { passive: true });
+
+async function showWord(w) {
+  const word = w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+  if (!word) return;
+  store.set('tipSeen', '1');
+  $('tip').hidden = true;
+  hideWordTip();
+  w.classList.add('held');
+  userScrollUntil = Infinity;   // don't scroll away from the word while its bubble is open
+  tipAt = Date.now();
+  const key = word.toLowerCase();
+  const tip = $('wordTip');
+  tip.innerHTML = '';
+  const en = document.createElement('div'); en.className = 'w-en'; en.lang = 'en'; en.textContent = word;
+  const he = document.createElement('div'); he.className = 'w-he'; he.lang = 'he'; he.dir = 'rtl'; he.textContent = wordCache[key] || '…';
+  tip.append(en, he);
+  tip.hidden = false;
+  placeTip(tip, w);
+  if (navigator.vibrate) navigator.vibrate(15);
+  if (wordCache[key]) return;
+  try {
+    const [tr] = await googleTranslate([word]);
+    wordCache[key] = tr.translatedText;
+  } catch (e) {
+    if (w.classList.contains('held')) he.textContent = 'Translation failed';
+    return;
+  }
+  if (!tip.hidden && w.classList.contains('held')) { he.textContent = wordCache[key]; placeTip(tip, w); }
+}
+
+function placeTip(tip, w) {
+  const r = w.getBoundingClientRect();
+  const x = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2));
+  let y = r.top - tip.offsetHeight - 10;
+  if (y < 8) y = r.bottom + 10;
+  tip.style.left = x + 'px';
+  tip.style.top = y + 'px';
+}
+
+function hideWordTip() {
+  const tip = $('wordTip');
+  if (tip.hidden && !document.querySelector('.w.held')) return;
+  tip.hidden = true;
+  document.querySelectorAll('.w.held').forEach(x => x.classList.remove('held'));
+  if (userScrollUntil === Infinity) userScrollUntil = Date.now() + 1500;
+}
 
 /* ---------------- lyrics ---------------- */
 
@@ -312,6 +666,8 @@ function parseLyrics(l) {
 function message(text) {
   play.lines = [];
   play.current = -1;
+  $('tip').hidden = true;
+  hideWordTip();
   const lyr = $('lyrics');
   lyr.className = '';
   lyr.innerHTML = '';
@@ -331,7 +687,12 @@ function renderLines() {
     div.dataset.i = i;
     if (!l.en) { div.classList.add('gap'); div.textContent = '♪'; }
     else {
-      const en = document.createElement('p'); en.className = 'en'; en.lang = 'en'; en.dir = 'ltr'; en.textContent = l.en;
+      const en = document.createElement('p'); en.className = 'en'; en.lang = 'en'; en.dir = 'ltr';
+      for (const part of l.en.split(/(\s+)/)) {   // each word in its own span: hold one to see its translation
+        if (!part) continue;
+        if (/^\s+$/.test(part)) { en.append(part); continue; }
+        const w = document.createElement('span'); w.className = 'w'; w.textContent = part; en.append(w);
+      }
       const he = document.createElement('p'); he.className = 'he'; he.lang = 'he'; he.dir = 'rtl';
       div.append(en, he);
     }
@@ -339,20 +700,22 @@ function renderLines() {
     l.el = div;
   });
   play.current = -1;
+  $('tip').hidden = !play.synced || !!store.get('tipSeen');
 }
 
 async function loadTrack(t) {
   const my = ++loadSeq;
   play.trackId = t.id || t.uri;
+  play.uri = t.uri || null;
   play.lines = [];
   play.synced = false;
   play.current = -1;
   $('title').textContent = t.name;
   $('artist').textContent = (t.artists || []).map(a => a.name).join(', ');
-  const imgs = (t.album && t.album.images) || [];
-  const img = imgs.slice().sort((a, b) => a.width - b.width).find(i => i.width >= 128) || imgs[0];
-  if (img) $('art').src = img.url; else $('art').removeAttribute('src');
+  const img = smallImage(t.album && t.album.images, 128);
+  if (img) $('art').src = img; else $('art').removeAttribute('src');
   setStatus('');
+  loadLiked(my);
   message('Looking for the lyrics…');
 
   let found;
@@ -521,7 +884,10 @@ for (const ev of ['wheel', 'touchmove', 'keydown']) {
   addEventListener(ev, () => { userScrollUntil = Date.now() + 4000; }, { passive: true });
 }
 // Come back to the tab → ask Spotify right away
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('player').hidden) poll(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (!NATIVE) { awake = false; wakeLock = null; } }   // the browser drops a wake lock when hidden
+  else if (!$('player').hidden) poll();
+});
 
 /* ---------------- start ---------------- */
 
@@ -535,9 +901,9 @@ async function start() {
     return;
   }
   if (!store.get('access') && !store.get('refresh')) { show('connect'); return; }
-  if (store.get('scopes') !== SCOPES) {   // logged in before the pause/play buttons existed: allow them once
+  if (store.get('scopes') !== SCOPES) {   // logged in before the newest features: allow them once
     logout();
-    $('connectMsg').textContent = 'New: pause/play and previous/next buttons. Please connect to Spotify again to allow them.';
+    $('connectMsg').textContent = 'New: ♡ Liked Songs, playlists, search, shuffle and more. Please connect to Spotify again to allow them.';
     show('connect');
     return;
   }
@@ -546,5 +912,6 @@ async function start() {
   poll();
 }
 
+applyView();
 requestAnimationFrame(tick);
 start();

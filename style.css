@@ -34,7 +34,7 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 .icon { background: none; border: 0; color: var(--muted); font-size: 1.5rem; padding: 6px 10px; }
 
 /* now playing */
-#now { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px;
+#now { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
   padding: 12px 16px; background: rgba(20, 18, 26, .94); backdrop-filter: blur(8px); border-bottom: 1px solid #2a2633; }
 #art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--card); flex: none; }
 #art:not([src]) { visibility: hidden; }
@@ -43,36 +43,80 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 #artist { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 3px; margin-top: 8px; background: #2f2a3a; border-radius: 2px; overflow: hidden; }
 #barFill { height: 100%; width: 0; background: var(--accent); }
-.controls { display: flex; gap: 6px; margin-top: 8px; }
-.ctl { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #3a3546; border-radius: 50%;
+.controls { flex-basis: 100%; display: flex; align-items: center; gap: 6px; }
+.controls .grow { flex: 1; }
+.ctl { position: relative; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #3a3546; border-radius: 50%;
   background: transparent; color: var(--text); }
 .ctl svg { width: 18px; height: 18px; fill: currentColor; }
 .ctl.main { background: var(--accent); border-color: var(--accent); color: #241a08; }
-.ctl:disabled { opacity: .45; }
+.ctl:disabled, .icon:disabled { opacity: .45; }
+.ctl.small { width: 34px; height: 34px; border-color: transparent; color: var(--muted); }
+.ctl.small svg { width: 20px; height: 20px; }
+.ctl[aria-pressed="true"] { color: var(--accent); }
+.ctl.one::after { content: "1"; position: absolute; right: 2px; bottom: 1px; font-size: .62rem; font-weight: 800; color: var(--accent); }
+.like svg { width: 24px; height: 24px; fill: currentColor; display: block; }
+.like .i-on, .like[aria-pressed="true"] .i-off { display: none; }
+.like[aria-pressed="true"] .i-on { display: block; color: var(--accent); }
+.volume { flex-basis: 100%; padding: 0 4px; }
+input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); }
+select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid #3a3546; border-radius: 10px; }
+.tip { text-align: center; color: var(--muted); font-size: .8rem; margin: 4px 16px 0; }
+/* hold a word: its translation in a small bubble */
+.word-tip { position: fixed; z-index: 5; max-width: 80vw; padding: 8px 14px; background: #2c2738; border: 1px solid var(--accent);
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); text-align: center; }
+.word-tip .w-en { color: var(--muted); font-size: .9rem; }
+.word-tip .w-he { color: var(--he); font-size: 1.25rem; font-weight: 700; }
+.w.held { background: rgba(255, 180, 84, .28); border-radius: 4px; }
+/* find a song / add to a playlist */
+.sheet { max-width: 560px; margin: 0 auto; padding: 0 16px 40px; }
+.sheet-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 12px 0; background: var(--bg); }
+.sheet-head input { margin: 0; }
+.sheet-head h2 { margin: 0; font-size: 1.2rem; }
+.sheet .status { text-align: left; margin: 4px 0; }
+.sheet-title { font-size: .9rem; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+.songs { list-style: none; margin: 0; padding: 0; }
+.songs button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; text-align: left; color: var(--text);
+  background: none; border: 0; border-radius: 10px; }
+.songs button:hover, .songs button:active { background: var(--card); }
+.songs img, .songs .noimg { display: block; width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: #2a2633; flex: none; }
+.songs .txt { min-width: 0; flex: 1; }
+.songs .name, .songs .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.songs .sub { font-size: .85rem; color: var(--muted); }
+.songs .badge { font-size: .75rem; color: var(--he); flex: none; }
 .ctl.main .i-play, .ctl.main.paused .i-pause { display: none; }
 .ctl.main.paused .i-play { display: block; }
 .status { text-align: center; color: var(--muted); margin: 14px 16px 0; min-height: 1.2em; font-size: .9rem; }
 
 /* lyrics: English line with its Hebrew line right under it */
-#lyrics { max-width: 760px; margin: 0 auto; padding: 18px 18px 45vh; text-align: center; }
+#lyrics { max-width: 760px; margin: 0 auto; padding: 18px 18px 45vh; text-align: center; font-size: calc(var(--scale, 1) * 16px);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.synced .line { cursor: pointer; }
 .line { padding: 10px 8px; border-radius: 12px; transition: opacity .3s, transform .3s, background .3s; }
-.line .en { margin: 0; font-size: 1.25rem; line-height: 1.35; }
-.line .he { margin: 4px 0 0; font-size: 1.1rem; line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
+.line .en { margin: 0; font-size: 1.25em; line-height: 1.35; }
+.line .he { margin: 4px 0 0; font-size: 1.1em; line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
 .line .he:empty { display: none; }
-.line.gap { color: var(--muted); font-size: 1.2rem; padding: 4px; }
+.line.gap { color: var(--muted); font-size: 1.2em; padding: 4px; }
 /* The line being sung stands out clearly: the others are dimmed, it gets an accent bar, a lit card and bigger text. */
 .synced .line { opacity: .3; border-left: 4px solid transparent; }
 .synced .line.past { opacity: .45; }
 .synced .line.now { opacity: 1; background: #2c2738; border-left-color: var(--accent);
   box-shadow: 0 0 0 1px #3d3650, 0 6px 22px rgba(0, 0, 0, .45); transform: scale(1.04); }
-.synced .line.now .en { font-weight: 800; font-size: 1.45rem; color: #fff; }
-.synced .line.now .he { font-weight: 700; font-size: 1.3rem; color: #b5e3ff; }
+.synced .line.now .en { font-weight: 800; font-size: 1.45em; color: #fff; }
+.synced .line.now .he { font-weight: 700; font-size: 1.3em; color: #b5e3ff; }
+/* Show: Hebrew only (English stays when a line has no Hebrew) / English only */
+.view-he .line:has(.he:not(:empty)) .en { display: none; }
+.view-he .line .he { margin-top: 0; font-size: 1.25em; color: var(--text); }
+.view-he .synced .line.now .he { font-size: 1.45em; color: #fff; }
+.view-en .line .he { display: none; }
 .message { color: var(--muted); margin-top: 18vh; font-size: 1.1rem; }
 
 @media (min-width: 700px) {
-  .line .en { font-size: 1.5rem; }
-  .line .he { font-size: 1.3rem; }
-  .synced .line.now .en { font-size: 1.75rem; }
-  .synced .line.now .he { font-size: 1.5rem; }
+  .line .en { font-size: 1.5em; }
+  .line .he { font-size: 1.3em; }
+  .synced .line.now .en { font-size: 1.75em; }
+  .synced .line.now .he { font-size: 1.5em; }
+  .view-he .line .he { font-size: 1.5em; }
+  .view-he .synced .line.now .he { font-size: 1.75em; }
 }
 .hint a { color: var(--muted); }

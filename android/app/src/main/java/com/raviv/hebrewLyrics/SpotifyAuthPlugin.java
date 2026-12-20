@@ -2,6 +2,7 @@ package com.raviv.hebrewLyrics;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -28,6 +29,7 @@ import java.util.List;
  * (MainActivity intent filter, also a Redirect URI in the Spotify app) and exchange the code here.
  * JS: Capacitor.Plugins.SpotifyAuth.login({ clientId, redirectUri, scopes: [...] })
  *     → { accessToken, expiresIn, refreshToken }   (rejects with code "CANCELLED" or "ERROR")
+ * JS: Capacitor.Plugins.SpotifyAuth.keepAwake({ on })   keeps the screen on while a song plays (FLAG_KEEP_SCREEN_ON)
  */
 @CapacitorPlugin(name = "SpotifyAuth")
 public class SpotifyAuthPlugin extends Plugin {
@@ -38,6 +40,16 @@ public class SpotifyAuthPlugin extends Plugin {
     private String[] scopes = new String[0];
     private PluginCall browserCall;      // waiting for the browser login to come back
     private String browserVerifier;
+
+    @PluginMethod
+    public void keepAwake(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            call.resolve();
+        });
+    }
 
     @PluginMethod
     public void login(PluginCall call) {
