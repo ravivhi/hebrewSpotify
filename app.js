@@ -91,6 +91,7 @@ $('openSetup2').onclick = () => openSetup(true);
 $('clearCache').onclick = () => {
   let n = 0;
   for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'tr-')) { localStorage.removeItem(k); n++; }
+  for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'trn-')) localStorage.removeItem(k);
   $('setupMsg').textContent = `Cleared ${n} saved song${n === 1 ? '' : 's'}.`;
 };
 $('logout').onclick = () => { logout(); $('setupMsg').textContent = 'Disconnected.'; };
@@ -444,7 +445,7 @@ function songList(tracks) {
     listRow(ul, {
       image: smallImage(t.album && t.album.images), name: t.name,
       sub: (t.artists || []).map(a => a.name).join(', '),
-      badge: store.get('tr-' + (t.id || t.uri)) ? 'translated ✓' : '',
+      badge: store.get('tr-' + (t.id || t.uri)) || store.get(songKey(t)) ? 'translated ✓' : '',
       onClick: () => playSong(t),
     });
   }
@@ -743,11 +744,13 @@ async function loadTrack(t) {
   }
   if (!synced) setStatus('No timing for this song. Translating…'); else setStatus('Translating…');
   try {
-    const map = await translate(play.trackId, english);
+    const res = await translate(play.trackId, songKey(t), english);
     if (my !== loadSeq) return;
-    if (!map) { setStatus('This song is not in English, so it is not translated.'); return; }
-    for (const l of play.lines) if (l.en && l.el) l.el.querySelector('.he').textContent = map[l.en] || '';
-    setStatus(synced ? '' : 'No timing for this song, showing all the lyrics.');
+    if (!res) { setStatus('This song is not in English, so it is not translated.'); return; }
+    for (const l of play.lines) if (l.en && l.el) l.el.querySelector('.he').textContent = res.map[l.en] || '';
+    if (!synced) setStatus('No timing for this song, showing all the lyrics.');
+    else if (res.saved) flash('Saved translation ✓');
+    else setStatus('');
   } catch (e) {
     if (my === loadSeq) setStatus('Translation failed: ' + e.message);
   }
@@ -809,18 +812,45 @@ async function googleTranslate(texts) {
   return j.data.translations;
 }
 
-// Returns {english line: hebrew line}, or null when the song is not in English.
-// Each different line is sent once (a chorus is paid for once). The first few lines go first,
-// so a song in another language costs only those lines.
-async function translate(trackId, english) {
+// The same song by name: "artist|title" without additions like "(Remastered 2011)" or "- Live", so another
+// version of a song already translated (another album, a single, a remaster) reuses its translation.
+function songKey(t) {
+  const clean = s => (s || '').toLowerCase().replace(/\s*[([].*?[)\]]/g, '').replace(/\s+-\s+.*$/, '').replace(/\s+/g, ' ').trim();
+  return 'trn-' + clean(((t.artists || [])[0] || {}).name) + '|' + clean(t.name);
+}
+
+function readCache(key) {
+  try { return JSON.parse(store.get(key) || 'null'); } catch (e) { return null; }
+}
+
+// Returns { map: {english line: hebrew line}, saved: true when nothing new was sent to Google },
+// or null when the song is not in English.
+// Saved translations are kept per Spotify track and per song name, and reused: only lines not translated yet
+// go to Google. Each different line is sent once (a chorus is paid for once). Without a saved translation the
+// first few lines go first, so a song in another language costs only those lines.
+async function translate(trackId, nameKey, english) {
   const cacheKey = 'tr-' + trackId;
-  const cached = store.get(cacheKey);
-  if (cached) {
-    const c = JSON.parse(cached);
-    return c.lang === 'en' ? c.map : null;
-  }
+  const cached = readCache(cacheKey) || readCache(nameKey);
+  if (cached && cached.lang !== 'en') return null;
   const unique = [...new Set(english.filter(Boolean))];
-  const map = {}, langs = {};
+  const map = Object.assign({}, cached && cached.map);
+  const missing = unique.filter(l => !(l in map));
+  const save = () => {
+    const v = JSON.stringify({ lang: 'en', map });
+    store.set(cacheKey, v);
+    store.set(nameKey, v);
+  };
+  if (cached) {
+    if (missing.length) {
+      for (let i = 0; i < missing.length; i += 100) {
+        const chunk = missing.slice(i, i + 100);
+        (await googleTranslate(chunk)).forEach((tr, k) => { map[chunk[k]] = tr.translatedText; });
+      }
+    }
+    save();
+    return { map, saved: !missing.length };
+  }
+  const langs = {};
   const add = (chunk, out) => out.forEach((tr, k) => {
     map[chunk[k]] = tr.translatedText;
     const lang = (tr.detectedSourceLanguage || 'und').split('-')[0];
@@ -838,8 +868,8 @@ async function translate(trackId, english) {
     const chunk = unique.slice(i, i + 100);
     add(chunk, await googleTranslate(chunk));
   }
-  store.set(cacheKey, JSON.stringify({ lang: 'en', map }));
-  return map;
+  save();
+  return { map, saved: false };
 }
 
 /* ---------------- follow the song ---------------- */

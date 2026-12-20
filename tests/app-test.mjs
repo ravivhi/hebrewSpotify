@@ -355,6 +355,14 @@ try {
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 6000));
   await until(() => document.querySelector('#title').textContent === 'Paper Lanterns' && document.querySelector('#lyrics .he')?.textContent);
   check('saved translation reused (no Google call)', (await calls('https://translation.googleapis.com/')).length === before);
+  check('"Saved translation ✓" shown for a song already translated', (await page.$eval('#status', e => e.textContent)) === 'Saved translation ✓');
+
+  // 7b. Another version of the same song (other track id, "(Remastered 2011)") reuses the saved translation
+  await page.evaluate(l => { window.__fake.lyrics['Paper Lanterns (Remastered 2011)'] = l; }, SONG_A);
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a9', 'Paper Lanterns (Remastered 2011)', 'Test Band', 200000), 6000));
+  await until(() => document.querySelector('#title').textContent.startsWith('Paper Lanterns (') && document.querySelector('#lyrics .he')?.textContent);
+  check('other version of a translated song: no Google call', (await calls('https://translation.googleapis.com/')).length === before);
+  check('...and it is saved under its own track too', await page.evaluate(() => !!localStorage.getItem('hebrewSpotify-tr-a9')));
 
   // 8. Lyrics without timing
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('c3', 'No Timing', 'X', 100000), 1000));
@@ -410,9 +418,9 @@ try {
 
   // 15. No key → free Google Translate
   await page.evaluate(() => localStorage.removeItem('hebrewSpotify-googleKey'));
-  await setFake({ lyrics: { 'Second Song': SONG_B } });
-  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('g7', 'Second Song', 'Other Band', 180000), 3000));
-  await until(() => document.querySelector('#title').textContent === 'Second Song' && document.querySelector('#lyrics .he')?.textContent);
+  await setFake({ lyrics: { 'Second Song': SONG_B } });   // a song never translated before (a new artist)
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('g7', 'Second Song', 'New Artist', 180000), 3000));
+  await until(() => document.querySelector('#title').textContent === 'Second Song' && document.querySelector('#artist').textContent === 'New Artist' && document.querySelector('#lyrics .he')?.textContent);
   const freeHe = await page.$$eval('#lyrics .he', hs => hs.map(h => h.textContent));
   check('no key: free Google Translate, one request, lines matched',
     freeHe[0] === 'חינם: First line of the second song' && freeHe[1] === 'חינם: Last line'
