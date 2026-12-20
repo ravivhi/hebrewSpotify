@@ -65,7 +65,8 @@ const fakeWorld = () => {
       return json(200, { ...w.playing, shuffle_state: !!w.shuffle, repeat_state: w.repeat || 'off',
         device: { volume_percent: w.volume ?? 50, supports_volume: w.supportsVolume ?? true } });
     }
-    if (url.startsWith(S + 'me/player/recently-played')) return json(200, { items: (w.recent || []).map(track => ({ track, played_at: '2026-12-20T08:00:00Z' })) });
+    if (url.startsWith(S + 'me/player/recently-played')) return json(200, { items: (w.recent || []).map(track => ({ track, played_at: '2026-12-20T08:00:00Z', context: w.recentContext || null })) });
+    if (url === S + 'me/player/devices') return json(200, { devices: w.devices || [] });
     if (url.startsWith(S + 'search?')) { w.searches = (w.searches || []).concat(url); return json(200, { tracks: { items: w.searchResults || [] } }); }
     if (url.startsWith(S + 'me/library/contains?')) return json(200, [!!w.liked]);
     if (url.startsWith(S + 'me/library?')) { w.liked = method === 'PUT'; return json(200, {}); }
@@ -184,6 +185,18 @@ try {
   check('URL cleaned after login', page.url() === base);
   await until(() => document.getElementById('lyrics').textContent.includes('Nothing is playing'));
   check('nothing playing message', true);
+  // ▶ with nothing playing: the last song played, on a device with Spotify open
+  check('play button works with nothing playing', await page.$eval('#playBtn', b => !b.disabled));
+  await setFake({ recent: [track('r1', 'Last Song', 'Band', 150000)], recentContext: { uri: 'spotify:playlist:p9' }, devices: [] });
+  await page.click('#playBtn');
+  await until(() => document.querySelector('#status').textContent.includes('Open Spotify'));
+  check('no device open: asks to open Spotify', true);
+  await setFake({ devices: [{ id: 'tv1', type: 'TV', is_active: false }, { id: 'ph1', type: 'Smartphone', is_active: false }], controls: [], playBodies: [] });
+  await page.click('#playBtn');
+  await until(() => (window.__fake.controls || []).length);
+  check('plays the last song, in its playlist, on the phone', await page.evaluate(() =>
+    window.__fake.controls[0] === 'PUT play?device_id=ph1' && JSON.parse(window.__fake.playBodies[0]).context_uri === 'spotify:playlist:p9' && JSON.parse(window.__fake.playBodies[0]).offset.uri === 'spotify:track:r1'));
+  await setFake({ recent: [], recentContext: null, devices: [], controls: [], playBodies: [] });
 
   // 4. A song starts, paused at 15s → third line is the current one
   await setFake({ lyrics: { 'Paper Lanterns': SONG_A, 'Second Song': SONG_B, 'No Timing': SONG_PLAIN, 'שיר': SONG_HEB, 'Cancion': SONG_ES } });

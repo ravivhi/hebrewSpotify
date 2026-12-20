@@ -204,7 +204,7 @@ async function poll() {
     const r = await fetch(API + 'me/player', { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) { store.del('access'); delay = 300; }
     else if (r.status === 429) { delay = (Number(r.headers.get('Retry-After')) || 5) * 1000; }
-    else if (r.status === 204) { idle('Nothing is playing on Spotify right now.'); delay = 3000; }
+    else if (r.status === 204) { idle('Nothing is playing on Spotify right now. Press ▶ to play your last song.'); delay = 3000; }
     else if (!r.ok) { setStatus('Spotify error ' + r.status + ', trying again…'); delay = 5000; }
     else {
       const j = await r.json();
@@ -218,6 +218,7 @@ async function poll() {
   pollTimer = setTimeout(poll, delay);
 }
 
+let statusHoldUntil = 0;   // a message about starting a song stays a few seconds, even while nothing plays
 function idle(text) {
   play.playing = false;
   if (play.trackId !== null) {
@@ -230,7 +231,7 @@ function idle(text) {
     $('barFill').style.width = '0';
   }
   showPlaying();
-  setStatus('');
+  if (performance.now() > statusHoldUntil) setStatus('');
   message(text);
 }
 
@@ -296,7 +297,8 @@ function showPlaying() {
   b.classList.toggle('paused', !play.playing);
   b.setAttribute('aria-label', play.playing ? 'Pause' : 'Play');
   const none = play.trackId === null;
-  for (const id of ['playBtn', 'prevBtn', 'nextBtn', 'shuffleBtn', 'repeatBtn']) $(id).disabled = none;
+  for (const id of ['prevBtn', 'nextBtn', 'shuffleBtn', 'repeatBtn']) $(id).disabled = none;
+  $('playBtn').disabled = false;   // with nothing playing it starts the last song played
   for (const id of ['likeBtn', 'addBtn']) $(id).disabled = none || !canSave();
   $('shuffleBtn').setAttribute('aria-pressed', String(play.shuffle));
   const rb = $('repeatBtn');
@@ -330,10 +332,63 @@ function moveTo(ms, playing) {
   if (playing !== undefined) play.playing = playing;
 }
 
-$('playBtn').onclick = () => {
+$('playBtn').onclick = async () => {
+  if (play.trackId === null) return startLast();
   const to = !play.playing;
-  control('PUT', to ? 'play' : 'pause', undefined, () => { moveTo(currentMs(), to); showPlaying(); });
+  if (!to) return control('PUT', 'pause', undefined, () => { moveTo(currentMs(), false); showPlaying(); });
+  try {
+    const r = await spotify('PUT', 'me/player/play');
+    if (!r) return;
+    if (r.ok) { setStatus(''); moveTo(currentMs(), true); showPlaying(); clearTimeout(pollTimer); pollTimer = setTimeout(poll, 500); }
+    else if (r.status === 404) startLast();   // Spotify is not open on any device any more: start it there
+    else setStatus(await refusal(r, true));
+  } catch (e) { setStatus('No connection, try again.'); }
 };
+
+// The device to play on: the active one, else this phone, else any device with Spotify open.
+async function pickDevice() {
+  const r = await spotify('GET', 'me/player/devices');
+  if (!r || !r.ok) return null;
+  const ds = ((await r.json()).devices || []).filter(d => d.id && !d.is_restricted);
+  return ds.find(d => d.is_active) || ds.find(d => d.type === 'Smartphone') || ds[0] || null;
+}
+
+function holdStatus(text) { setStatus(text); statusHoldUntil = performance.now() + 6000; }
+
+// ▶ with nothing playing (the user's request, 2026-12-20): plays the last song played (or the paused one, from
+// where it stopped), in its playlist or album when it was played from one. When Spotify is not open on any device,
+// the Android app opens the Spotify app on the phone and starts the song there once it is ready.
+async function startLast() {
+  holdStatus('Starting your last song…');
+  try {
+    let body, uri;
+    if (play.uri) { uri = play.uri; body = { uris: [uri], position_ms: Math.round(currentMs()) }; }
+    else {
+      const r = await spotify('GET', 'me/player/recently-played?limit=1');
+      if (!r) return;
+      if (!r.ok) return holdStatus(await refusal(r));
+      const it = ((await r.json()).items || [])[0];
+      if (!it || !it.track) return holdStatus('No song played lately: find one with the search button.');
+      uri = it.track.uri;
+      const ctx = it.context && it.context.uri;
+      body = ctx && /^spotify:(playlist|album):/.test(ctx) ? { context_uri: ctx, offset: { uri } } : { uris: [uri] };
+    }
+    let device = await pickDevice();
+    if (!device && NATIVE && uri) {
+      holdStatus('Opening Spotify…');
+      location.href = uri;   // Capacitor hands spotify: links to the Spotify app
+      for (let i = 0; i < 15 && !device; i++) { await new Promise(res => setTimeout(res, 1000)); device = await pickDevice(); }
+    }
+    if (!device) return holdStatus('Open Spotify on one of your devices first.');
+    const r2 = await spotify('PUT', 'me/player/play?device_id=' + encodeURIComponent(device.id), body);
+    if (!r2) return;
+    if (!r2.ok) return holdStatus(await refusal(r2, true));
+    statusHoldUntil = 0;
+    setStatus('');
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, 800);
+  } catch (e) { holdStatus('No connection, try again.'); }
+}
 $('prevBtn').onclick = () => control('POST', 'previous');
 $('nextBtn').onclick = () => control('POST', 'next');
 $('shuffleBtn').onclick = () => {
