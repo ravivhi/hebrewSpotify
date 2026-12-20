@@ -108,7 +108,9 @@ select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font:
 .view-he .line:has(.he:not(:empty)) .en { display: none; }
 .view-he .line .he { margin-top: 0; font-size: 1.25em; color: var(--text); }
 .view-he .synced .line.now .he { font-size: 1.45em; color: #fff; }
-.view-en .line .he { display: none; }
+.view-en .line .he:not(.orig) { display: none; }
+.line .he.orig { margin-top: 0; font-size: 1.25em; color: var(--text); }
+.synced .line.now .he.orig { font-size: 1.45em; color: #fff; }
 .message { color: var(--muted); margin-top: 18vh; font-size: 1.1rem; }
 
 @media (min-width: 700px) {

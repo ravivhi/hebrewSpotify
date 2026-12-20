@@ -695,7 +695,10 @@ function renderLines() {
     div.className = 'line';
     div.dataset.i = i;
     if (!l.en) { div.classList.add('gap'); div.textContent = '♪'; }
-    else {
+    else if (play.hebrew) {   // a Hebrew song: its own lines, shown as Hebrew only
+      const he = document.createElement('p'); he.className = 'he orig'; he.lang = 'he'; he.dir = 'rtl'; he.textContent = l.en;
+      div.append(he);
+    } else {
       const en = document.createElement('p'); en.className = 'en'; en.lang = 'en'; en.dir = 'ltr';
       for (const part of l.en.split(/(\s+)/)) {   // each word in its own span: hold one to see its translation
         if (!part) continue;
@@ -718,6 +721,7 @@ async function loadTrack(t) {
   play.uri = t.uri || null;
   play.lines = [];
   play.synced = false;
+  play.hebrew = false;
   play.current = -1;
   $('title').textContent = t.name;
   $('artist').textContent = (t.artists || []).map(a => a.name).join(', ');
@@ -749,12 +753,16 @@ async function loadTrack(t) {
   if (!lines.length) return message('No lyrics found for this song.');
   play.lines = lines;
   play.synced = synced;
+  // A song mostly in Hebrew letters is shown as it is, Hebrew only (the user's request, 2026-12-20)
+  const text = lines.map(l => l.en || '').join(' ');
+  play.hebrew = (text.match(/[\u05d0-\u05ea]/g) || []).length > (text.match(/[A-Za-z]/g) || []).length;
   renderLines();
   // Shown when the status line has nothing else to say
   const note = synced && found.otherVersion ? 'The lyrics found may be of another version of this song, so their timing may be off.' : '';
   if (note) setStatus(note);
   if (!synced) setStatus('No timing for this song, showing all the lyrics.');
 
+  if (play.hebrew) return;
   const english = lines.map(l => l.en);
   if (/[֐-׿؀-ۿЀ-ӿ぀-ヿ一-鿿가-힯]/.test(english.join(' '))) {
     setStatus('This song is not in English, so it is not translated.');

@@ -373,11 +373,15 @@ try {
   await until(() => document.querySelector('#title').textContent === 'No Timing' && document.querySelector('#lyrics .he')?.textContent);
   check('plain lyrics: translated, no highlight', !(await page.$('#lyrics .line.now')) && (await page.$eval('#status', e => e.textContent)).includes('No timing'));
 
-  // 9. Hebrew-script song → no Google call
+  // 9. Hebrew song → its own lines as Hebrew only, no Google call
   const before2 = (await calls('https://translation.googleapis.com/')).length;
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('d4', 'שיר', 'Y', 100000), 1000));
-  await until(() => document.querySelector('#status').textContent.includes('not in English'));
-  check('non-English (script) song not sent to Google', (await calls('https://translation.googleapis.com/')).length === before2);
+  await until(() => document.querySelector('#title').textContent === 'שיר' && document.querySelector('#lyrics .he.orig'));
+  check('Hebrew song: shown as Hebrew only', await page.evaluate(() => !document.querySelector('#lyrics .en') && document.querySelector('#lyrics .he.orig').textContent === 'שלום לכולם' && document.querySelector('#lyrics .he.orig').dir === 'rtl' && !document.querySelector('#status').textContent.includes('not in English')));
+  check('Hebrew song not sent to Google', (await calls('https://translation.googleapis.com/')).length === before2);
+  await page.evaluate(() => document.body.classList.add('view-en'));
+  check('Hebrew song still shown in English-only view', await page.$eval('#lyrics .he.orig', e => getComputedStyle(e).display !== 'none'));
+  await page.evaluate(() => document.body.classList.remove('view-en'));
 
   // 10. Spanish (Latin script) → only the first lines are sent, no Hebrew shown
   await setFake({ googleLang: 'es' });
