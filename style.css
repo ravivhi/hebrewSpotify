@@ -43,6 +43,14 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 #artist { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 3px; margin-top: 8px; background: #2f2a3a; border-radius: 2px; overflow: hidden; }
 #barFill { height: 100%; width: 0; background: var(--accent); }
+.controls { display: flex; gap: 6px; margin-top: 8px; }
+.ctl { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #3a3546; border-radius: 50%;
+  background: transparent; color: var(--text); }
+.ctl svg { width: 18px; height: 18px; fill: currentColor; }
+.ctl.main { background: var(--accent); border-color: var(--accent); color: #241a08; }
+.ctl:disabled { opacity: .45; }
+.ctl.main .i-play, .ctl.main.paused .i-pause { display: none; }
+.ctl.main.paused .i-play { display: block; }
 .status { text-align: center; color: var(--muted); margin: 14px 16px 0; min-height: 1.2em; font-size: .9rem; }
 
 /* lyrics: English line with its Hebrew line right under it */

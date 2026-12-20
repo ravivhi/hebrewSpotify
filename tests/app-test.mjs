@@ -65,6 +65,13 @@ const fakeWorld = () => {
       if (url.includes('/api/get')) return rec ? json(200, rec) : json(404, { code: 404 });
       return json(200, rec ? [rec] : []);
     }
+    const ctl = url.match(/^https:\/\/api\.spotify\.com\/v1\/me\/player\/(pause|play|next|previous)$/);
+    if (ctl) {
+      w.controls = (w.controls || []).concat(opts.method + ' ' + ctl[1]);
+      if (w.controlError) return json(w.controlError.status, { error: { status: w.controlError.status, message: 'x', reason: w.controlError.reason } });
+      if (w.playing && (ctl[1] === 'pause' || ctl[1] === 'play')) w.playing = { ...w.playing, is_playing: ctl[1] === 'play' };
+      return new Response(null, { status: 204 });
+    }
     if (url.startsWith('https://translate.googleapis.com/translate_a/single')) {
       const q = new URLSearchParams(body).get('q');
       const segs = q.split('\n').map((line, i, all) => ['חינם: ' + line + (i < all.length - 1 ? '\n' : ''), line]);
@@ -143,9 +150,9 @@ try {
     page.click('#login'),
   ]);
   const au = new URL(authReq.url()).searchParams;
-  check('authorize: client id + PKCE + scopes',
+  check('authorize: client id + PKCE + scopes (incl. playback control)',
     au.get('client_id') === 'client123' && au.get('code_challenge_method') === 'S256' && au.get('code_challenge').length === 43
-    && au.get('redirect_uri') === base && au.get('scope').includes('user-read-currently-playing'));
+    && au.get('redirect_uri') === base && au.get('scope').includes('user-read-currently-playing') && au.get('scope').includes('user-modify-playback-state'));
   const state = au.get('state');
 
   // 3. Back from Spotify with a code
@@ -183,6 +190,29 @@ try {
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 25500, true));
   await until(() => document.querySelector('#lyrics .line.now .en')?.textContent === 'Hold on, hold on' && document.querySelector('#lyrics .line.now').dataset.i === '5', 3000);
   check('while playing, highlight advances between polls', true);
+
+  // 5b. Pause/play and previous/next buttons
+  await until(() => !document.getElementById('playBtn').classList.contains('paused'));
+  check('play button shows Pause while playing', (await page.$eval('#playBtn', e => e.getAttribute('aria-label'))) === 'Pause');
+  await page.click('#playBtn');
+  await until(() => document.getElementById('playBtn').classList.contains('paused'));
+  check('Pause → PUT pause, button turns to Play', (await page.evaluate(() => window.__fake.controls)).includes('PUT pause'));
+  await page.click('#playBtn');
+  await until(() => !document.getElementById('playBtn').classList.contains('paused'));
+  await page.click('#nextBtn');
+  await page.click('#prevBtn');
+  await until(() => (window.__fake.controls || []).includes('POST previous'));
+  check('Play / Next / Previous → PUT play, POST next, POST previous',
+    (await page.evaluate(() => ['PUT play', 'POST next', 'POST previous'].every(c => window.__fake.controls.includes(c)))));
+  await setFake({ controlError: { status: 403, reason: 'PREMIUM_REQUIRED' } });
+  await page.click('#nextBtn');
+  await until(() => document.getElementById('status').textContent.includes('Premium'));
+  check('free account: clear "needs Premium" message', true);
+  await setFake({ controlError: { status: 404, reason: 'NO_ACTIVE_DEVICE' } });
+  await page.click('#nextBtn');
+  await until(() => document.getElementById('status').textContent.includes('Open Spotify'));
+  check('no active device: clear message', true);
+  await setFake({ controlError: null });
 
   // 6. Next song
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('b2', 'Second Song', 'Other Band', 180000), 3000));
@@ -229,6 +259,17 @@ try {
   await page.reload({ waitUntil: 'load' });
   await until(() => !document.getElementById('player').hidden);
   check('login survives reload', true);
+
+  // 13b. A login from before the playback buttons (no saved scopes) must connect again, once
+  const savedLogin = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter(k => /^hebrewSpotify-(access|expires|refresh|scopes)$/.test(k)).map(k => [k, localStorage.getItem(k)])));
+  await page.evaluate(() => localStorage.removeItem('hebrewSpotify-scopes'));
+  await page.reload({ waitUntil: 'load' });
+  await until(() => !document.getElementById('connect').hidden);
+  check('old login → connect again, with a message about the new buttons',
+    (await page.$eval('#connectMsg', e => e.textContent)).includes('connect to Spotify again') && !(await page.evaluate(() => localStorage.getItem('hebrewSpotify-refresh'))));
+  await page.evaluate(l => { for (const [k, v] of Object.entries(l)) localStorage.setItem(k, v); }, savedLogin);
+  await page.reload({ waitUntil: 'load' });
+  await until(() => !document.getElementById('player').hidden);
 
   // 14. Settings from the player
   await page.click('#openSetup');

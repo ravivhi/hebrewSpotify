@@ -15,7 +15,9 @@ const store = {
 // The Spotify app "Hebrew Lyrics" (developer.spotify.com). A Client ID is public (PKCE, no secret); it can be changed in settings.
 const DEFAULT_CLIENT_ID = '3e269e58b30a4d5ca278541b7785b871';
 const clientId = () => store.get('clientId') || DEFAULT_CLIENT_ID;
-const SCOPES = 'user-read-currently-playing user-read-playback-state';
+// user-modify-playback-state: the pause/play and previous/next buttons (Spotify allows them on Premium only).
+// The scopes a login was made with are saved ('scopes'); a login made with fewer must connect again once.
+const SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state';
 const LEAD_MS = 150;                        // show a line a moment early: the position Spotify reports is already a bit old
 const $ = id => document.getElementById(id);
 // In the Android app (Capacitor) the login goes through Spotify's auth library (SpotifyAuthPlugin.java),
@@ -90,6 +92,7 @@ async function login() {
     store.set('access', r.accessToken);
     store.set('expires', String(Date.now() + ((r.expiresIn || 3600) - 60) * 1000));
     if (r.refreshToken) store.set('refresh', r.refreshToken);
+    store.set('scopes', SCOPES);
     start();
     return;
   }
@@ -104,7 +107,7 @@ async function login() {
 }
 
 function logout() {
-  for (const k of ['access', 'expires', 'refresh', 'verifier', 'state']) store.del(k);
+  for (const k of ['access', 'expires', 'refresh', 'verifier', 'state', 'scopes']) store.del(k);
 }
 
 async function tokenRequest(params) {
@@ -132,6 +135,7 @@ async function handleCallback() {
       grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirectUri(),
       client_id: clientId(), code_verifier: store.get('verifier'),
     });
+    store.set('scopes', SCOPES);
   } finally {
     store.del('verifier');
     store.del('state');
@@ -183,6 +187,7 @@ async function poll() {
 
 function idle(text) {
   play.playing = false;
+  showPlaying();
   if (play.trackId !== null) {
     play.trackId = null;
     loadSeq++;
@@ -206,7 +211,62 @@ function onPlayback(j) {
   play.playing = !!j.is_playing;
   play.duration = t.duration_ms || 0;
   if ((t.id || t.uri) !== play.trackId) loadTrack(t);
+  showPlaying();
 }
+
+/* ---------------- pause/play, previous/next ---------------- */
+
+// Where the song is now: Spotify's last answer plus the time since, while playing.
+function currentMs() { return play.progress + (play.playing ? performance.now() - play.at : 0); }
+
+function showPlaying() {
+  const b = $('playBtn');
+  b.classList.toggle('paused', !play.playing);
+  b.setAttribute('aria-label', play.playing ? 'Pause' : 'Play');
+  for (const id of ['playBtn', 'prevBtn', 'nextBtn']) $(id).disabled = play.trackId === null;
+}
+
+const CONTROLS = {
+  pause: ['PUT', 'pause'], play: ['PUT', 'play'], next: ['POST', 'next'], previous: ['POST', 'previous'],
+};
+
+async function control(action) {
+  const [method, path] = CONTROLS[action];
+  try {
+    let token = await accessToken();
+    if (!token) { show('connect'); return; }
+    let r = await fetch('https://api.spotify.com/v1/me/player/' + path, { method, headers: { Authorization: 'Bearer ' + token } });
+    if (r.status === 401) {   // expired between polls: refresh once and try again
+      store.del('access');
+      token = await accessToken();
+      if (!token) { show('connect'); return; }
+      r = await fetch('https://api.spotify.com/v1/me/player/' + path, { method, headers: { Authorization: 'Bearer ' + token } });
+    }
+    if (r.ok) {
+      if (action === 'pause' || action === 'play') {
+        play.progress = currentMs();
+        play.at = performance.now();
+        play.playing = action === 'play';
+        showPlaying();
+      }
+      setStatus('');
+    } else {
+      const j = await r.json().catch(() => ({}));
+      const reason = j.error && j.error.reason;
+      setStatus(reason === 'PREMIUM_REQUIRED' || r.status === 403 && !reason ? 'Pause/play and skipping need Spotify Premium.'
+        : r.status === 404 ? 'Open Spotify on one of your devices first.'
+        : 'Spotify did not accept that (' + r.status + ').');
+    }
+  } catch (e) {
+    setStatus('No connection, try again.');
+  }
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, 500);   // show Spotify's real state soon after
+}
+
+$('playBtn').onclick = () => control(play.playing ? 'pause' : 'play');
+$('prevBtn').onclick = () => control('previous');
+$('nextBtn').onclick = () => control('next');
 
 /* ---------------- lyrics ---------------- */
 
@@ -422,7 +482,7 @@ async function translate(trackId, english) {
 /* ---------------- follow the song ---------------- */
 
 function position() {
-  const p = play.progress + (play.playing ? performance.now() - play.at : 0);
+  const p = currentMs();
   return play.duration ? Math.min(p, play.duration) : p;
 }
 
@@ -475,6 +535,12 @@ async function start() {
     return;
   }
   if (!store.get('access') && !store.get('refresh')) { show('connect'); return; }
+  if (store.get('scopes') !== SCOPES) {   // logged in before the pause/play buttons existed: allow them once
+    logout();
+    $('connectMsg').textContent = 'New: pause/play and previous/next buttons. Please connect to Spotify again to allow them.';
+    show('connect');
+    return;
+  }
   show('player');
   if (!play.trackId) message('Connecting to Spotify…');
   poll();
