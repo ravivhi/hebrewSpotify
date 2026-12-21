@@ -61,6 +61,7 @@ const fakeWorld = () => {
     }
     if (url === S + 'me/player') {   // playback state
       if (w.expiredOnce) { w.expiredOnce = false; return json(401, { error: { status: 401 } }); }
+      if (w.notListed) return json(403, { error: { status: 403, message: 'Check settings on developer.spotify.com/dashboard, the user may not be registered.' } });
       if (!w.playing) return new Response(null, { status: 204 });
       return json(200, { ...w.playing, shuffle_state: !!w.shuffle, repeat_state: w.repeat || 'off',
         device: { volume_percent: w.volume ?? 50, supports_volume: w.supportsVolume ?? true } });
@@ -154,9 +155,12 @@ try {
   await page.click('#openSetup2');
   check('redirect URI shown', (await page.$eval('#redirectUri', e => e.textContent)) === base);
   check('Spotify Client ID is built in', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
+  check('guide link in settings and on connect', (await page.$$eval('a.guide-link', a => a.map(x => x.href))).filter(h => h.endsWith('/hebrewSpotify/guide.html')).length === 2);
   await page.$eval('#clientId', e => { e.value = ''; });
   await page.click('#saveSetup');
-  check('Client ID required', (await page.$eval('#setupMsg', e => e.textContent)).includes('needed'));
+  await page.click('#openSetup2');
+  check('empty Client ID = built-in app', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
+  await page.$eval('#clientId', e => { e.value = ''; });
   await page.type('#clientId', 'client123');
   await page.type('#googleKey', 'gkey456');
   await page.screenshot({ path: path.join(shots, '1-settings.png') });
@@ -443,6 +447,13 @@ try {
   await until(() => window.__fake.calls.some(c => c.body.includes('grant_type=refresh_token')));
   await until(() => window.__fake.calls.some(c => c.auth === 'Bearer A2'));
   check('token refreshed with refresh token', true);
+
+  // 12b. An account that is not on the Spotify app's user list (403 in development mode) gets a clear message
+  await setFake({ notListed: true });
+  // (a Client ID of the user's own was saved in step 1, so the message points to User Management)
+  await until(() => document.getElementById('status').textContent.includes('add it under User Management'), 6000);
+  check('refused account gets a clear message', true);
+  await setFake({ notListed: false });
 
   // 13. Reload keeps the login
   await page.reload({ waitUntil: 'load' });

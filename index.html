@@ -16,8 +16,10 @@
   <h1>Hebrew Lyrics <small>for Spotify</small></h1>
   <p class="muted">Songs in any language, with the Hebrew translation under every line, in time with the music.</p>
   <label>Spotify Client ID
-    <input id="clientId" autocomplete="off" spellcheck="false" placeholder="from developer.spotify.com/dashboard">
+    <input id="clientId" autocomplete="off" spellcheck="false" placeholder="empty = the built-in app">
   </label>
+  <p class="hint">Not on the built-in app's user list? Use your own Spotify app:
+    <a href="https://ravivh.com/hebrewSpotify/guide.html" target="_blank" rel="noopener" class="guide-link">guide (Hebrew)</a></p>
   <p class="hint">In your Spotify app's settings, add this Redirect URI:<br>
     <code id="redirectUri"></code> <button type="button" id="copyRedirect" class="link">copy</button></p>
   <label>Google Cloud Translation API key <small class="muted">(optional)</small>
@@ -55,6 +57,8 @@
   <p class="muted">Connect your Spotify account to see the lyrics of the song you are playing.</p>
   <button id="login" class="primary">Connect Spotify</button>
   <p id="connectMsg" class="error"></p>
+  <p class="hint">Spotify lets this app have only 5 users. Not one of them?
+    <a href="https://ravivh.com/hebrewSpotify/guide.html" target="_blank" rel="noopener" class="guide-link">Use your own Spotify app (Hebrew guide)</a>, then enter its Client ID in Settings.</p>
   <button id="openSetup2" class="link">Settings</button>
   <p class="hint"><a href="https://ravivh.com/privacy/hebrewLyrics.html" target="_blank" rel="noopener">Privacy policy</a> · Not affiliated with Spotify.</p>
 </section>

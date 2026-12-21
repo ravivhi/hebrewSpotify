@@ -78,9 +78,9 @@ $('textSize').oninput = () => { store.set('size', $('textSize').value); applyVie
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
   const id = $('clientId').value.trim(), key = $('googleKey').value.trim();
-  if (!id) { $('setupMsg').textContent = 'The Spotify Client ID is needed.'; return; }
-  if (id !== clientId()) logout();   // tokens belong to the old Client ID
-  store.set('clientId', id);
+  // Empty = back to the built-in Spotify app. Another Client ID = the user's own Spotify app (guide.html).
+  if ((id || DEFAULT_CLIENT_ID) !== clientId()) logout();   // tokens belong to the old Client ID
+  if (id && id !== DEFAULT_CLIENT_ID) store.set('clientId', id); else store.del('clientId');
   if (key) store.set('googleKey', key); else store.del('googleKey');
   leaveOverlay();
 };
@@ -204,6 +204,13 @@ async function poll() {
     const r = await fetch(API + 'me/player', { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) { store.del('access'); delay = 300; }
     else if (r.status === 429) { delay = (Number(r.headers.get('Retry-After')) || 5) * 1000; }
+    else if (r.status === 403) {
+      // In development mode Spotify refuses accounts that are not on the Spotify app's user list (at most 5)
+      setStatus(clientId() === DEFAULT_CLIENT_ID
+        ? 'Spotify refused this account: it is not on this app\'s user list (Spotify allows 5). Use your own Spotify app: Settings ⚙ → guide.'
+        : 'Spotify refused this account: add it under User Management in your Spotify app (developer.spotify.com).');
+      delay = 15000;
+    }
     else if (r.status === 204) { idle('Nothing is playing on Spotify right now. Press ▶ to play your last song.'); delay = 3000; }
     else if (!r.ok) { setStatus('Spotify error ' + r.status + ', trying again…'); delay = 5000; }
     else {
