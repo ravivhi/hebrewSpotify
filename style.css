@@ -31,6 +31,7 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 .ghost { background: transparent; color: var(--text); border: 1px solid #3a3546; padding: 9px 18px; }
 .link { background: none; border: 0; color: var(--accent); padding: 0; margin-top: 14px; }
 .hint .link { margin: 0; }
+.guide-link.strong { font-weight: 800; }   /* settings: while the Client ID box is empty */
 .icon { background: none; border: 0; color: var(--muted); font-size: 1.5rem; padding: 6px 10px; }
 
 /* now playing */

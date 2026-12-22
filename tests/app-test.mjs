@@ -156,7 +156,10 @@ try {
   check('redirect URI shown', (await page.$eval('#redirectUri', e => e.textContent)) === base);
   check('Spotify Client ID is built in', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
   check('guide link in settings and on connect', (await page.$$eval('a.guide-link', a => a.map(x => x.href))).filter(h => h.endsWith('/hebrewSpotify/guide.html')).length === 2);
-  await page.$eval('#clientId', e => { e.value = ''; });
+  check('guide link normal while a Client ID is there', await page.$eval('#setupGuide', e => getComputedStyle(e).fontWeight === '400'));
+  await page.click('#clientId', { clickCount: 3 });
+  await page.keyboard.press('Backspace');
+  check('guide link bold while the Client ID box is empty', await page.$eval('#setupGuide', e => getComputedStyle(e).fontWeight === '800'));
   await page.click('#saveSetup');
   await page.click('#openSetup2');
   check('empty Client ID = built-in app', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');

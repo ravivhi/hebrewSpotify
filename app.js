@@ -52,6 +52,7 @@ window.addEventListener('popstate', () => { if (OVERLAYS.some(id => !$(id).hidde
 
 function openSetup(fromApp) {
   $('clientId').value = clientId();
+  markGuide();
   $('googleKey').value = store.get('googleKey') || '';
   $('redirectUri').textContent = redirectUri();
   $('cancelSetup').hidden = !fromApp;
@@ -86,6 +87,9 @@ $('saveSetup').onclick = () => {
 };
 $('cancelSetup').onclick = () => leaveOverlay();
 for (const id of ['clientId', 'googleKey']) $(id).addEventListener('input', () => { $('setupMsg').textContent = ''; });
+// The guide link stands out (bold) while the Client ID box is empty
+const markGuide = () => $('setupGuide').classList.toggle('strong', !$('clientId').value.trim());
+$('clientId').addEventListener('input', markGuide);
 $('openSetup').onclick = () => openSetup(true);
 $('openSetup2').onclick = () => openSetup(true);
 $('clearCache').onclick = () => {
