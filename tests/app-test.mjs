@@ -231,6 +231,18 @@ try {
   await until(() => document.querySelector('#lyrics .line.now .en')?.textContent === 'Hold on, hold on' && document.querySelector('#lyrics .line.now').dataset.i === '5', 3000);
   check('while playing, highlight advances between polls', true);
 
+  // 5a. Control buttons are big enough to tap and fit a narrow phone (360px) without overflow
+  await page.setViewport({ width: 360, height: 760, deviceScaleFactor: 1 });
+  const ctlBox = await page.evaluate(() => {
+    const bs = [...document.querySelectorAll('#controls .ctl')].filter(b => !b.hidden).map(b => b.getBoundingClientRect());
+    return { min: Math.min(...bs.map(r => Math.min(r.width, r.height))), maxRight: Math.max(...bs.map(r => r.right)),
+      play: document.getElementById('playBtn').getBoundingClientRect().width, rows: new Set(bs.map(r => Math.round((r.top + r.bottom) / 2))).size,
+      scroll: document.documentElement.scrollWidth };
+  });
+  check('control buttons are at least 48px and fit at 360px (2 rows)', ctlBox.min >= 48 && ctlBox.play >= 60 && ctlBox.maxRight <= 360 && ctlBox.scroll <= 360 && ctlBox.rows === 2);
+  await page.screenshot({ path: path.join(shots, '2b-controls-360.png') });
+  await page.setViewport({ width: 420, height: 860, deviceScaleFactor: 1 });
+
   // 5b. Pause/play and previous/next buttons
   await until(() => !document.getElementById('playBtn').classList.contains('paused'));
   check('play button shows Pause while playing', (await page.$eval('#playBtn', e => e.getAttribute('aria-label'))) === 'Pause');
