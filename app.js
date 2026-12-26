@@ -2,8 +2,8 @@
 // - Spotify Web API (Authorization Code + PKCE, no server): what is playing and where in the song.
 // - LRCLIB (lrclib.net, free, no key): the lyrics, with a time stamp per line when it has one.
 // - Google Translate: every lyric line into Hebrew, once, when the song starts (and single words on a long press).
-//   Translations are saved per song in localStorage, so a song is only paid for once.
-// Everything the user enters (Client ID, Google key) stays in this browser's localStorage.
+//   Translations are saved per song in localStorage, so a song is only sent once.
+// Everything the user enters (Client ID, settings) stays in this browser's localStorage.
 'use strict';
 
 const PREFIX = 'hebrewSpotify-';           // never rename these keys: saved settings/translations would be lost
@@ -54,7 +54,6 @@ window.addEventListener('popstate', () => { if (OVERLAYS.some(id => !$(id).hidde
 function openSetup(fromApp) {
   $('clientId').value = clientId();
   markGuide();
-  $('googleKey').value = store.get('googleKey') || '';
   $('redirectUri').textContent = redirectUri();
   $('cancelSetup').hidden = !fromApp;
   $('setupExtra').hidden = !fromApp;
@@ -85,15 +84,14 @@ for (const lang of ['en', 'he']) $(lang + 'Size').oninput = () => { store.set('s
 
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {
-  const id = $('clientId').value.trim(), key = $('googleKey').value.trim();
+  const id = $('clientId').value.trim();
   // Empty = back to the built-in Spotify app. Another Client ID = the user's own Spotify app (guide.html).
   if ((id || DEFAULT_CLIENT_ID) !== clientId()) logout();   // tokens belong to the old Client ID
   if (id && id !== DEFAULT_CLIENT_ID) store.set('clientId', id); else store.del('clientId');
-  if (key) store.set('googleKey', key); else store.del('googleKey');
   leaveOverlay();
 };
 $('cancelSetup').onclick = () => leaveOverlay();
-for (const id of ['clientId', 'googleKey']) $(id).addEventListener('input', () => { $('setupMsg').textContent = ''; });
+$('clientId').addEventListener('input', () => { $('setupMsg').textContent = ''; });
 // The guide link stands out (bold) while the Client ID box is empty
 const markGuide = () => $('setupGuide').classList.toggle('strong', !$('clientId').value.trim());
 $('clientId').addEventListener('input', markGuide);
@@ -741,7 +739,7 @@ async function showWord(w) {
   if (navigator.vibrate) navigator.vibrate(15);
   if (wordCache[key]) return;
   try {
-    const [tr] = await googleTranslate([word]);
+    const [tr] = await freeTranslate([word]);
     wordCache[key] = tr.translatedText;
   } catch (e) {
     if (w.classList.contains('held')) he.textContent = 'Translation failed';
@@ -920,7 +918,7 @@ async function loadTrack(t) {
 
 /* ---------------- Google Translate ---------------- */
 
-// No key: Google Translate's free public endpoint (no account, no billing; not officially supported, may be throttled).
+// Google Translate's free public endpoint (no account, no billing; not officially supported, may be throttled).
 // All lines go in one request, one per line; Google keeps the line breaks.
 const FREE_TRANSLATE = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=he&dt=t';
 
@@ -961,19 +959,6 @@ async function freeTranslate(texts) {
   return lines.map(t => ({ translatedText: t.trim(), detectedSourceLanguage: lang }));
 }
 
-async function googleTranslate(texts) {
-  const key = store.get('googleKey');
-  if (!key) return freeTranslate(texts);
-  const r = await fetch('https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(key), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ q: texts, target: 'he', format: 'text' }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((j.error && j.error.message) || 'error ' + r.status);
-  return j.data.translations;
-}
-
 function readCache(key) {
   try { return JSON.parse(store.get(key) || 'null'); } catch (e) { return null; }
 }
@@ -982,7 +967,7 @@ function readCache(key) {
 // or null when Google finds the song is in Hebrew already.
 // Songs in any language are translated (the user's choice, 2026-12-20; before that only English).
 // Every Spotify track keeps its own translation (another version of the same song too).
-// Each different line is sent once, so a chorus is paid for once.
+// Each different line is sent once, so a chorus is translated once.
 async function translate(trackId, original) {
   const cacheKey = 'tr-' + trackId;
   const unique = [...new Set(original.filter(Boolean))];
@@ -993,7 +978,7 @@ async function translate(trackId, original) {
   const langs = {};
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
-    (await googleTranslate(chunk)).forEach((tr, k) => {
+    (await freeTranslate(chunk)).forEach((tr, k) => {
       map[chunk[k]] = tr.translatedText;
       const lang = (tr.detectedSourceLanguage || 'und').split('-')[0];
       langs[lang] = (langs[lang] || 0) + chunk[k].length;
@@ -1074,6 +1059,9 @@ async function start() {
   if (!play.trackId) message('Connecting to Spotify…');
   poll();
 }
+
+// Up to v18 the settings had a box for a Google Cloud key; it is gone, so a saved key is not kept around
+store.del('googleKey');
 
 // v9 also saved translations by song name ('trn-…'); each track keeps its own now, so those are removed
 for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'trn-') || k.startsWith(PREFIX + 'sync-')) localStorage.removeItem(k);

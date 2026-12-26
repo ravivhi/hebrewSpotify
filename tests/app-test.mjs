@@ -96,12 +96,8 @@ const fakeWorld = () => {
     }
     if (url.startsWith('https://translate.googleapis.com/translate_a/single')) {
       const q = new URLSearchParams(body).get('q');
-      const segs = q.split('\n').map((line, i, all) => ['חינם: ' + line + (i < all.length - 1 ? '\n' : ''), line]);
+      const segs = q.split('\n').map((line, i, all) => ['עב: ' + line + (i < all.length - 1 ? '\n' : ''), line]);
       return json(200, [segs, null, w.googleLang]);
-    }
-    if (url.startsWith('https://translation.googleapis.com/')) {
-      const { q } = JSON.parse(body);
-      return json(200, { data: { translations: q.map(s => ({ translatedText: 'עב: ' + s, detectedSourceLanguage: w.googleLang })) } });
     }
     throw new TypeError('unexpected fetch ' + url);
   };
@@ -165,7 +161,8 @@ try {
   check('empty Client ID = built-in app', (await page.$eval('#clientId', e => e.value)) === '3e269e58b30a4d5ca278541b7785b871');
   await page.$eval('#clientId', e => { e.value = ''; });
   await page.type('#clientId', 'client123');
-  await page.type('#googleKey', 'gkey456');
+  check('no Google key box in Settings', !(await page.$('#googleKey')));
+  await page.evaluate(() => localStorage.setItem('hebrewSpotify-googleKey', 'old'));   // saved by an older version
   await page.screenshot({ path: path.join(shots, '1-settings.png') });
   await page.click('#saveSetup');
   check('connect screen after saving', await page.$eval('#connect', e => !e.hidden));
@@ -215,10 +212,10 @@ try {
   await until(() => document.querySelector('#lyrics .line.now'));
   check('current line follows the song (15s → "Hold on")', (await page.$eval('#lyrics .line.now .en', e => e.textContent)) === 'Hold on, hold on');
   check('title shown', (await page.$eval('#title', e => e.textContent)) === 'Paper Lanterns');
-  const g1 = await calls('https://translation.googleapis.com/');
-  const sent = g1.flatMap(c => JSON.parse(c.body).q);
+  const g1 = await calls('https://translate.googleapis.com/');
+  const sent = g1.flatMap(c => new URLSearchParams(c.body).get('q').split('\n'));
   check('repeated chorus line translated once', sent.filter(s => s === 'Hold on, hold on').length === 1 && sent.length === 4, JSON.stringify(sent));
-  check('google key + target he', g1[0].url.includes('key=gkey456') && JSON.parse(g1[0].body).target === 'he');
+  check('translated to Hebrew without a key; a key saved by an older version is removed', g1[0].url.includes('tl=he') && !g1[0].url.includes('key=') && await page.evaluate(() => localStorage.getItem('hebrewSpotify-googleKey') === null));
   check('he lines are rtl', await page.$eval('#lyrics .he', e => e.dir === 'rtl' && e.lang === 'he'));
   await new Promise(r => setTimeout(r, 600));
   await page.screenshot({ path: path.join(shots, '2-playing.png') });
@@ -440,17 +437,17 @@ try {
   check('new song → new lyrics + translation', true);
 
   // 7. Back to song A → translation comes from the cache
-  const before = (await calls('https://translation.googleapis.com/')).length;
+  const before = (await calls('https://translate.googleapis.com/')).length;
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 6000));
   await until(() => document.querySelector('#title').textContent === 'Paper Lanterns' && document.querySelector('#lyrics .he')?.textContent);
-  check('saved translation reused (no Google call)', (await calls('https://translation.googleapis.com/')).length === before);
+  check('saved translation reused (no Google call)', (await calls('https://translate.googleapis.com/')).length === before);
   check('"Saved translation ✓" shown for a song already translated', (await page.$eval('#status', e => e.textContent)) === 'Saved translation ✓');
 
   // 7b. Another version of the same song (another Spotify track) gets its own lyrics and translation
   await page.evaluate(l => { window.__fake.lyrics['Paper Lanterns (Remastered 2011)'] = l; }, SONG_A);
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a9', 'Paper Lanterns (Remastered 2011)', 'Test Band', 200000), 6000));
   await until(() => document.querySelector('#title').textContent.startsWith('Paper Lanterns (') && document.querySelector('#lyrics .he')?.textContent);
-  check('another version of a song: translated for itself', (await calls('https://translation.googleapis.com/')).length > before);
+  check('another version of a song: translated for itself', (await calls('https://translate.googleapis.com/')).length > before);
   check('...saved under its own track, lyrics too', await page.evaluate(() => !!localStorage.getItem('hebrewSpotify-tr-a9') && !!localStorage.getItem('hebrewSpotify-ly-a9')));
   const lyrBefore = (await calls('https://lrclib.net/')).length;
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 6000));
@@ -463,11 +460,11 @@ try {
   check('plain lyrics: translated, no highlight', !(await page.$('#lyrics .line.now')) && (await page.$eval('#status', e => e.textContent)).includes('No timing'));
 
   // 9. Hebrew song → its own lines as Hebrew only, no Google call
-  const before2 = (await calls('https://translation.googleapis.com/')).length;
+  const before2 = (await calls('https://translate.googleapis.com/')).length;
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('d4', 'שיר', 'Y', 100000), 1000));
   await until(() => document.querySelector('#title').textContent === 'שיר' && document.querySelector('#lyrics .he.orig'));
   check('Hebrew song: shown as Hebrew only', await page.evaluate(() => !document.querySelector('#lyrics .en') && document.querySelector('#lyrics .he.orig').textContent === 'שלום לכולם' && document.querySelector('#lyrics .he.orig').dir === 'rtl' && !document.querySelector('#status').textContent.includes('not in English')));
-  check('Hebrew song not sent to Google', (await calls('https://translation.googleapis.com/')).length === before2);
+  check('Hebrew song not sent to Google', (await calls('https://translate.googleapis.com/')).length === before2);
   await page.evaluate(() => document.body.classList.add('view-en'));
   check('Hebrew song still shown in English-only view', await page.$eval('#lyrics .he.orig', e => getComputedStyle(e).display !== 'none'));
   await page.evaluate(() => document.body.classList.remove('view-en'));
@@ -521,14 +518,13 @@ try {
   await page.click('#cancelSetup');
   check('back to player', await page.$eval('#player', e => !e.hidden));
 
-  // 15. No key → free Google Translate
-  await page.evaluate(() => localStorage.removeItem('hebrewSpotify-googleKey'));
+  // 15. A whole song goes to Google Translate in one request
   await setFake({ lyrics: { 'Second Song': SONG_B } });   // a song never translated before (a new artist)
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('g7', 'Second Song', 'New Artist', 180000), 3000));
   await until(() => document.querySelector('#title').textContent === 'Second Song' && document.querySelector('#artist').textContent === 'New Artist' && document.querySelector('#lyrics .he')?.textContent);
   const freeHe = await page.$$eval('#lyrics .he', hs => hs.map(h => h.textContent));
-  check('no key: free Google Translate, one request, lines matched',
-    freeHe[0] === 'חינם: First line of the second song' && freeHe[1] === 'חינם: Last line'
+  check('Google Translate: one request, lines matched',
+    freeHe[0] === 'עב: First line of the second song' && freeHe[1] === 'עב: Last line'
     && (await calls('https://translate.googleapis.com/')).length === 1, JSON.stringify(freeHe));
 
   // Desktop screenshot

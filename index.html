@@ -11,7 +11,7 @@
 </head>
 <body>
 
-<!-- 1. Settings: the Spotify Client ID and the Google Translate key (kept only in this browser) -->
+<!-- 1. Settings: the Spotify Client ID and how the lyrics look (kept only in this browser) -->
 <section id="setup" class="card" hidden>
   <h1>Hebrew Lyrics <small>for Spotify</small></h1>
   <p class="muted">Songs in any language, with the Hebrew translation under every line, in time with the music.</p>
@@ -22,10 +22,6 @@
     <a href="https://ravivh.com/hebrewSpotify/guide.html" target="_blank" rel="noopener" class="guide-link" id="setupGuide">guide (Hebrew)</a></p>
   <p class="hint">In your Spotify app's settings, add this Redirect URI:<br>
     <code id="redirectUri"></code> <button type="button" id="copyRedirect" class="link">copy</button></p>
-  <label>Google Cloud Translation API key <small class="muted">(optional)</small>
-    <input id="googleKey" autocomplete="off" spellcheck="false" placeholder="empty = free Google Translate">
-  </label>
-  <p class="hint">Leave it empty to use free Google Translate. A key is saved only in this browser.</p>
   <div class="row">
     <button id="saveSetup" class="primary">Save</button>
     <button id="cancelSetup" class="ghost" hidden>Back</button>

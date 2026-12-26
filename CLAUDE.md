@@ -6,9 +6,9 @@ See README.md for how it works and the one-time Spotify/Google setup.
 
 ## Rules
 
-- **No secrets in the repo.** The Spotify Client ID is public (PKCE) and built into `app.js`. A Google Cloud API key is optional, typed into the app's settings and kept in localStorage; never put a key in the code.
+- **No secrets in the repo.** The Spotify Client ID is public (PKCE) and built into `app.js`. Never put a key in the code.
 - **Languages (the user's choice, 2026-12-20):** songs in any language are translated to Hebrew (before: English only); a song mostly in Hebrew letters is shown as it is, Hebrew only.
-- **Translation:** without a key, the app uses Google Translate's free endpoint (`translate.googleapis.com/translate_a/single?client=gtx`), chosen by the user on 2026-12-19 instead of setting up Google Cloud billing. The Google Cloud project "hebrew-lyrics" exists under ravivhilleli@gmail.com without billing.
+- **Translation:** no API key: the box for a Google Cloud key was removed at the user's request on 2026-12-26 (v19). The app uses Google Translate's free endpoint (`translate.googleapis.com/translate_a/single?client=gtx`), chosen by the user on 2026-12-19 instead of setting up Google Cloud billing. The Google Cloud project "hebrew-lyrics" exists under ravivhilleli@gmail.com without billing.
 - **Saved per Spotify track (the user's choice, 2026-12-20):** lyrics `hebrewSpotify-ly-<track id>` and translation `hebrewSpotify-tr-<track id>`. Another version of a song (another track) gets its own; no sharing by song name and no manual timing control (both were tried and dropped).
 - **Sync:** the position from Spotify is moved on by half the request's round trip; while the same song plays, differences under 0.35 s are ignored so the highlight does not jump.
 - **More than 5 users (the user's choice, 2026-12-21):** each person can use their own Spotify app: `guide.html` (Hebrew, ravivh.com/hebrewSpotify/guide.html) walks through developer.spotify.com (redirect URIs, Android package + Play signing SHA1) and entering the Client ID in Settings; an empty Client ID means the built-in app. A 403 on me/player shows a 'not on the user list' message. Keep the guide's redirect URIs and SHA1 in step with the app.
