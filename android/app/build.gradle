@@ -7,8 +7,8 @@ android {
         applicationId "com.raviv.hebrewLyrics"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 19
-        versionName "19"
+        versionCode 20
+        versionName "20"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -35,7 +35,8 @@ android {
     buildTypes {
         release {
             if (secretsFile.exists()) signingConfig signingConfigs.release
-            minifyEnabled false
+            // R8: its mapping file goes into the AAB, so Play can read crash reports. proguard-rules.pro keeps what is found by name.
+            minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
