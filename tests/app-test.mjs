@@ -222,6 +222,10 @@ try {
   check('he lines are rtl', await page.$eval('#lyrics .he', e => e.dir === 'rtl' && e.lang === 'he'));
   await new Promise(r => setTimeout(r, 600));
   await page.screenshot({ path: path.join(shots, '2-playing.png') });
+  const barAtBottom = () => page.evaluate(() => Math.abs(document.getElementById('now').getBoundingClientRect().bottom - innerHeight) < 1);
+  check('song + controls bar at the bottom of the screen', await barAtBottom());
+  await until(() => { const l = document.querySelector('#lyrics .line.now').getBoundingClientRect(); return l.top >= 0 && l.bottom <= document.getElementById('now').getBoundingClientRect().top; });
+  check('the line being sung is not hidden behind the bar', true);
 
   // 5. Song moves on → highlight moves (playing state interpolates)
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 22500));
@@ -239,7 +243,8 @@ try {
       play: document.getElementById('playBtn').getBoundingClientRect().width, rows: new Set(bs.map(r => Math.round((r.top + r.bottom) / 2))).size,
       scroll: document.documentElement.scrollWidth };
   });
-  check('control buttons are at least 48px and fit at 360px (2 rows)', ctlBox.min >= 48 && ctlBox.play >= 60 && ctlBox.maxRight <= 360 && ctlBox.scroll <= 360 && ctlBox.rows === 2);
+  check('control buttons are at least 44px and fit at 360px (2 rows)', ctlBox.min >= 44 && ctlBox.play >= 52 && ctlBox.maxRight <= 360 && ctlBox.scroll <= 360 && ctlBox.rows === 2);
+  check('the bar is compact on a phone', await page.evaluate(() => document.getElementById('now').offsetHeight <= 166), String(await page.$eval('#now', e => e.offsetHeight)));
   await page.screenshot({ path: path.join(shots, '2b-controls-360.png') });
   await page.setViewport({ width: 420, height: 860, deviceScaleFactor: 1 });
 
@@ -267,7 +272,7 @@ try {
   await setFake({ controlError: null });
 
   // 5c. Tap a line → jump there; hold a word → its translation in a bubble (no jump)
-  const centre = sel => page.$eval(sel, e => e.scrollIntoView({ block: 'center' }));   // not under the sticky header
+  const centre = sel => page.$eval(sel, e => e.scrollIntoView({ block: 'center' }));   // not under the sticky bar
   await centre('#lyrics .line[data-i="0"]');
   await page.click('#lyrics .line[data-i="0"] .he');
   await until(() => (window.__fake.controls || []).includes('PUT seek?position_ms=5000'));
@@ -350,6 +355,10 @@ try {
   await until(() => document.getElementById('findTitle').hidden && document.querySelectorAll('#results li').length === 1);
   check('search asks Spotify for at most 10 tracks', (await page.evaluate(() => window.__fake.searches.at(-1))).includes('limit=10'));
   await page.screenshot({ path: path.join(shots, '6-find.png') });
+  check('the bar has its own color, also in Find a song', await page.evaluate(() => {
+    const bg = q => getComputedStyle(document.querySelector(q)).backgroundColor;
+    return bg('#now') === bg('#find .sheet-head') && bg('#now') !== bg('body');
+  }));
   await page.click('#results li button');
   await until(() => !document.getElementById('player').hidden && (window.__fake.playBodies || []).some(b => b.includes('spotify:track:c3')));
   check('tapping a song plays it (PUT /me/player/play with its uri)', true);
@@ -399,9 +408,29 @@ try {
   await page.select('#viewMode', 'en');
   check('English only: Hebrew lines hidden', await page.evaluate(() => getComputedStyle(document.querySelector('#lyrics .line .he')).display === 'none'));
   await page.select('#viewMode', 'both');
-  await page.$eval('#textSize', e => { e.value = 130; e.dispatchEvent(new Event('input')); });
-  check('text size 130%', await page.evaluate(() => document.getElementById('lyrics').style.getPropertyValue('--scale') === '1.3' && localStorage.getItem('hebrewSpotify-size') === '130'));
-  await page.$eval('#textSize', e => { e.value = 100; e.dispatchEvent(new Event('input')); });
+  const setSize = (id, v) => page.$eval(id, (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); }, v);
+  const lineSizes = () => page.evaluate(() => ['en', 'he'].map(c => parseFloat(getComputedStyle(document.querySelector('#lyrics .line:not(.now) .' + c)).fontSize)));
+  const sizes0 = await lineSizes();
+  await setSize('#heSize', 200);
+  let after = await lineSizes();
+  check('Hebrew line 200%: only the Hebrew line grows', after[0] === sizes0[0] && Math.abs(after[1] - sizes0[1] * 2) < .1, JSON.stringify([sizes0, after]));
+  await setSize('#enSize', 60);
+  after = await lineSizes();
+  check('original line 60%: only the original line shrinks', Math.abs(after[0] - sizes0[0] * .6) < .1 && Math.abs(after[1] - sizes0[1] * 2) < .1, JSON.stringify([sizes0, after]));
+  check('line sizes are saved', await page.evaluate(() => localStorage.getItem('hebrewSpotify-size-en') === '60' && localStorage.getItem('hebrewSpotify-size-he') === '200'));
+  await page.$eval('#sizePreview', e => e.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: path.join(shots, 'line-sizes-settings.png') });
+  await page.click('#cancelSetup');
+  await until(() => !document.getElementById('player').hidden);
+  await until(() => { const l = document.querySelector('#lyrics .line.now').getBoundingClientRect(); return l.top >= 0 && l.bottom <= document.getElementById('now').getBoundingClientRect().top; });
+  check('back from Settings: the line being sung is in view', true);
+  await page.screenshot({ path: path.join(shots, 'line-sizes.png') });
+  check('big Hebrew line: no sideways scrolling', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.evaluate(() => { for (const k of ['size-en', 'size-he']) localStorage.removeItem('hebrewSpotify-' + k); localStorage.setItem('hebrewSpotify-size', '130'); });
+  await page.click('#openSetup');
+  check('the old single text size still counts for both lines', await page.evaluate(() => document.getElementById('enSize').value === '130' && document.getElementById('heSize').value === '130'));
+  await setSize('#enSize', 100);
+  await setSize('#heSize', 100);
   await page.click('#cancelSetup');
   await until(() => !document.getElementById('player').hidden);
 

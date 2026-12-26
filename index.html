@@ -40,9 +40,13 @@
         <option value="en">English only</option>
       </select>
     </label>
-    <label>Text size <span id="sizeVal" class="muted"></span>
-      <input id="textSize" type="range" min="80" max="160" step="10">
+    <label>Original line size <span id="enSizeVal" class="muted"></span>
+      <input id="enSize" type="range" min="60" max="200" step="10">
     </label>
+    <label>Hebrew line size <span id="heSizeVal" class="muted"></span>
+      <input id="heSize" type="range" min="60" max="200" step="10">
+    </label>
+    <div id="sizePreview" class="line" aria-hidden="true"><p class="en" dir="ltr">Original line</p><p class="he" dir="rtl">השורה בעברית</p></div>
     <p class="hint">These change right away.</p>
     <div class="row">
       <button id="clearCache" class="ghost">Clear saved translations</button>
@@ -65,7 +69,11 @@
 
 <!-- 3. Now playing + lyrics -->
 <section id="player" hidden>
-  <header id="now">
+  <p id="status" class="status"></p>
+  <p id="tip" class="tip" hidden>Tip: tap a line to jump there · hold a word to see its translation</p>
+  <main id="lyrics"></main>
+  <div id="wordTip" class="word-tip" hidden></div>
+  <footer id="now">
     <img id="art" alt="">
     <div class="meta">
       <div id="title">…</div>
@@ -87,11 +95,7 @@
       <button id="volBtn" class="ctl small" aria-label="Volume" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg></button>
     </div>
     <div id="volumeRow" class="volume" hidden><input id="volume" type="range" min="0" max="100" aria-label="Volume"></div>
-  </header>
-  <p id="status" class="status"></p>
-  <p id="tip" class="tip" hidden>Tip: tap a line to jump there · hold a word to see its translation</p>
-  <main id="lyrics"></main>
-  <div id="wordTip" class="word-tip" hidden></div>
+  </footer>
 </section>
 
 <!-- 4. Find a song: recently played, or search -->

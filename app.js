@@ -34,6 +34,7 @@ const redirectUri = () => NATIVE ? NATIVE_REDIRECT : location.origin + location.
 /* ---------------- screens ---------------- */
 
 function show(id) {
+  if (id === 'player' && $('player').hidden) { play.current = -1; userScrollUntil = 0; }   // back to the lyrics: tick() centers the line being sung again
   for (const s of ['setup', 'connect', 'player', 'find', 'lists']) $(s).hidden = s !== id;
   if (id !== 'player') { keepAwake(false); hideWordTip(); }
 }
@@ -59,22 +60,28 @@ function openSetup(fromApp) {
   $('setupExtra').hidden = !fromApp;
   $('setupMsg').textContent = '';
   $('viewMode').value = store.get('view') || 'both';
-  $('textSize').value = store.get('size') || 100;
+  $('enSize').value = lineSize('en');
+  $('heSize').value = lineSize('he');
   show('setup');
   pushOverlay('setup');
 }
 
-// Show English + Hebrew / Hebrew only / English only, and the lyrics' text size: they apply right away.
+// The original line and the Hebrew line each have their own size. 'size' is the one size for both that was saved up to v17.
+const lineSize = lang => Number(store.get('size-' + lang)) || Number(store.get('size')) || 100;
+
+// Show English + Hebrew / Hebrew only / English only, and the size of each line: they apply right away.
 function applyView() {
   const mode = store.get('view') || 'both';
   document.body.classList.toggle('view-he', mode === 'he');
   document.body.classList.toggle('view-en', mode === 'en');
-  const size = Number(store.get('size')) || 100;
-  $('lyrics').style.setProperty('--scale', String(size / 100));
-  $('sizeVal').textContent = size + '%';
+  for (const lang of ['en', 'he']) {
+    const size = lineSize(lang);
+    document.body.style.setProperty(`--${lang}-scale`, String(size / 100));
+    $(lang + 'SizeVal').textContent = size + '%';
+  }
 }
 $('viewMode').onchange = () => { store.set('view', $('viewMode').value); applyView(); };
-$('textSize').oninput = () => { store.set('size', $('textSize').value); applyView(); };
+for (const lang of ['en', 'he']) $(lang + 'Size').oninput = () => { store.set('size-' + lang, $(lang + 'Size').value); applyView(); };
 
 $('copyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri());
 $('saveSetup').onclick = () => {

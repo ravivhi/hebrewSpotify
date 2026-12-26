@@ -6,6 +6,8 @@
   --accent: #ffb454;
   --he: #8fd3ff;
   --error: #ff7a7a;
+  --bar: #3b2f68;        /* the song + controls bar and the search bar: a different color from the lyrics and lists */
+  --bar-line: #5f5196;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
@@ -34,28 +36,37 @@ button { font: inherit; cursor: pointer; border-radius: 999px; }
 .guide-link.strong { font-weight: 800; }   /* settings: while the Client ID box is empty */
 .icon { background: none; border: 0; color: var(--muted); font-size: 1.5rem; padding: 6px 10px; }
 
-/* now playing */
-#now { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
-  padding: 12px 16px; background: rgba(20, 18, 26, .94); backdrop-filter: blur(8px); border-bottom: 1px solid #2a2633; }
-#art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--card); flex: none; }
+/* now playing: the lyrics, with the song + controls bar always at the bottom of the screen */
+#player { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding-top: env(safe-area-inset-top); }
+#lyrics { flex: 1 0 auto; width: 100%; }
+html:has(#player:not([hidden])) { scroll-padding-bottom: 162px; }   /* the bar's height, so the line being sung is centered above it */
+#now { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 8px 14px calc(6px + env(safe-area-inset-bottom)); background: var(--bar); border-top: 1px solid var(--bar-line);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, .45); }
+#now, .sheet-head { --muted: #c6bedb; }
+#now .ctl { border-color: var(--bar-line); }
+#now .ctl.small { border-color: transparent; }
+#now .ctl.main { border-color: var(--accent); }
+#now .bar { background: var(--bar-line); }
+#art { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; background: var(--card); flex: none; }
 #art:not([src]) { visibility: hidden; }
 .meta { flex: 1; min-width: 0; }
-#title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#artist { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar { height: 3px; margin-top: 8px; background: #2f2a3a; border-radius: 2px; overflow: hidden; }
+#title { font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#artist { font-size: .85rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 3px; margin-top: 4px; background: #2f2a3a; border-radius: 2px; overflow: hidden; }
 #barFill { height: 100%; width: 0; background: var(--accent); }
 /* Big, easy-to-tap buttons: playback on the first row, tools on the second (one row on wide screens) */
-.controls { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-around; gap: 6px 4px; }
+.controls { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-around; gap: 0 4px; }
 .controls .break { flex-basis: 100%; height: 0; }
-.ctl { position: relative; display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border: 1px solid #3a3546; border-radius: 50%;
+.ctl { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid #3a3546; border-radius: 50%;
   background: transparent; color: var(--text); touch-action: manipulation; }
 .ctl svg { width: 24px; height: 24px; fill: currentColor; }
-.ctl.main { width: 62px; height: 62px; }
-.ctl.main svg { width: 30px; height: 30px; }
+.ctl.main { width: 52px; height: 52px; }
+.ctl.main svg { width: 27px; height: 27px; }
 .ctl.main { background: var(--accent); border-color: var(--accent); color: #241a08; }
 .ctl:disabled, .icon:disabled { opacity: .45; }
-.ctl.small { width: 48px; height: 48px; border-color: transparent; color: var(--muted); }
-.ctl.small svg { width: 26px; height: 26px; }
+.ctl.small { width: 44px; height: 44px; border-color: transparent; color: var(--muted); }
+.ctl.small svg { width: 24px; height: 24px; }
 .ctl[aria-pressed="true"] { color: var(--accent); }
 .ctl.one::after { content: "1"; position: absolute; right: 6px; bottom: 5px; font-size: .7rem; font-weight: 800; color: var(--accent); }
 .like svg { width: 24px; height: 24px; fill: currentColor; display: block; }
@@ -74,7 +85,8 @@ select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font:
 .w.held { background: rgba(255, 180, 84, .28); border-radius: 4px; }
 /* find a song / add to a playlist */
 .sheet { max-width: 560px; margin: 0 auto; padding: 0 16px 40px; }
-.sheet-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 12px 0; background: var(--bg); }
+.sheet-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 0 -16px; padding: 12px 16px;
+  background: var(--bar); border-bottom: 1px solid var(--bar-line); box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
 .sheet-head input { margin: 0; }
 .sheet-head h2 { margin: 0; font-size: 1.2rem; }
 .sheet .status { text-align: left; margin: 4px 0; }
@@ -97,39 +109,41 @@ select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font:
 .status { text-align: center; color: var(--muted); margin: 14px 16px 0; min-height: 1.2em; font-size: .9rem; }
 
 /* lyrics: English line with its Hebrew line right under it */
-#lyrics { max-width: 760px; margin: 0 auto; padding: 18px 18px 45vh; text-align: center; font-size: calc(var(--scale, 1) * 16px);
+#lyrics { max-width: 760px; margin: 0 auto; padding: 18px 18px 45vh; text-align: center; font-size: 16px; overflow-wrap: break-word;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .synced .line { cursor: pointer; }
 .line { padding: 10px 8px; border-radius: 12px; transition: opacity .3s, transform .3s, background .3s; }
-.line .en { margin: 0; font-size: 1.25em; line-height: 1.35; }
-.line .he { margin: 4px 0 0; font-size: 1.1em; line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
+.line .en { margin: 0; font-size: calc(var(--en-scale, 1) * 1.25em); line-height: 1.35; }
+.line .he { margin: 4px 0 0; font-size: calc(var(--he-scale, 1) * 1.1em); line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
 .line .he:empty { display: none; }
+#sizePreview { margin-top: 14px; text-align: center; background: #2c2738; overflow-wrap: break-word; }
 .line.gap { color: var(--muted); font-size: 1.2em; padding: 4px; }
 /* The line being sung stands out clearly: the others are dimmed, it gets an accent bar, a lit card and bigger text. */
 .synced .line { opacity: .3; border-left: 4px solid transparent; }
 .synced .line.past { opacity: .45; }
 .synced .line.now { opacity: 1; background: #2c2738; border-left-color: var(--accent);
   box-shadow: 0 0 0 1px #3d3650, 0 6px 22px rgba(0, 0, 0, .45); transform: scale(1.04); }
-.synced .line.now .en { font-weight: 800; font-size: 1.45em; color: #fff; }
-.synced .line.now .he { font-weight: 700; font-size: 1.3em; color: #b5e3ff; }
+.synced .line.now .en { font-weight: 800; font-size: calc(var(--en-scale, 1) * 1.45em); color: #fff; }
+.synced .line.now .he { font-weight: 700; font-size: calc(var(--he-scale, 1) * 1.3em); color: #b5e3ff; }
 /* Show: Hebrew only (English stays when a line has no Hebrew) / English only */
 .view-he .line:has(.he:not(:empty)) .en { display: none; }
-.view-he .line .he { margin-top: 0; font-size: 1.25em; color: var(--text); }
-.view-he .synced .line.now .he { font-size: 1.45em; color: #fff; }
+.view-he .line .he { margin-top: 0; font-size: calc(var(--he-scale, 1) * 1.25em); color: var(--text); }
+.view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.45em); color: #fff; }
 .view-en .line .he:not(.orig) { display: none; }
-.line .he.orig { margin-top: 0; font-size: 1.25em; color: var(--text); }
-.synced .line.now .he.orig { font-size: 1.45em; color: #fff; }
+.line .he.orig { margin-top: 0; font-size: calc(var(--he-scale, 1) * 1.25em); color: var(--text); }
+.synced .line.now .he.orig { font-size: calc(var(--he-scale, 1) * 1.45em); color: #fff; }
 .message { color: var(--muted); margin-top: 18vh; font-size: 1.1rem; }
 
 @media (min-width: 700px) {
+  html:has(#player:not([hidden])) { scroll-padding-bottom: 118px; }
   .controls { flex-wrap: nowrap; }
   .controls .break { flex: 1; }
-  .line .en { font-size: 1.5em; }
-  .line .he { font-size: 1.3em; }
-  .synced .line.now .en { font-size: 1.75em; }
-  .synced .line.now .he { font-size: 1.5em; }
-  .view-he .line .he { font-size: 1.5em; }
-  .view-he .synced .line.now .he { font-size: 1.75em; }
+  .line .en { font-size: calc(var(--en-scale, 1) * 1.5em); }
+  .line .he { font-size: calc(var(--he-scale, 1) * 1.3em); }
+  .synced .line.now .en { font-size: calc(var(--en-scale, 1) * 1.75em); }
+  .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.5em); }
+  .view-he .line .he { font-size: calc(var(--he-scale, 1) * 1.5em); }
+  .view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.75em); }
 }
 .hint a { color: var(--muted); }
 
