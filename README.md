@@ -11,6 +11,8 @@ translation under every line. The line being sung is highlighted and kept in the
   It uses Google Translate's free public endpoint (no account or billing, but not officially supported, so it may be throttled).
   Each different line is sent once, and every song's translation is saved in the browser, so playing a song again costs nothing.
   Songs in any language are translated; Hebrew songs are shown as they are.
+- **Sleep timer** (Settings): pauses Spotify when the time is up. On the website the page must stay open; the Android app also
+  sets an alarm on the phone (`SleepTimerReceiver.java`), so it works with the screen off.
 
 ## One-time setup
 

@@ -1,7 +1,12 @@
 package com.raviv.hebrewLyrics;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
@@ -30,6 +35,8 @@ import java.util.List;
  * JS: Capacitor.Plugins.SpotifyAuth.login({ clientId, redirectUri, scopes: [...] })
  *     → { accessToken, expiresIn, refreshToken }   (rejects with code "CANCELLED" or "ERROR")
  * JS: Capacitor.Plugins.SpotifyAuth.keepAwake({ on })   keeps the screen on while a song plays (FLAG_KEEP_SCREEN_ON)
+ * JS: Capacitor.Plugins.SpotifyAuth.sleepTimer({ at }) → { exact }   pauses the music at that time (ms), 0 = off;
+ *     exact: false = Android may be late until the user allows "Alarms & reminders" (allowExactAlarms opens that screen)
  */
 @CapacitorPlugin(name = "SpotifyAuth")
 public class SpotifyAuthPlugin extends Plugin {
@@ -49,6 +56,42 @@ public class SpotifyAuthPlugin extends Plugin {
             else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             call.resolve();
         });
+    }
+
+    @PluginMethod
+    public void sleepTimer(PluginCall call) {
+        Double value = call.getDouble("at", 0.0);
+        long at = value == null ? 0 : value.longValue();
+        Context context = getContext();
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        Intent intent = new Intent(context, SleepTimerReceiver.class).putExtra(SleepTimerReceiver.EXTRA_AT, at);
+        PendingIntent end = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        alarms.cancel(end);
+        boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms();
+        if (at > 0) {
+            try {
+                if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, end);
+                else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, end);
+            } catch (SecurityException e) {   // the permission was taken away just now
+                exact = false;
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, end);
+            }
+        }
+        JSObject out = new JSObject();
+        out.put("exact", exact);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void allowExactAlarms(PluginCall call) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getActivity().startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getContext().getPackageName())));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open the phone's settings", "ERROR", e);
+        }
     }
 
     @PluginMethod

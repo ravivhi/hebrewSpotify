@@ -431,6 +431,55 @@ try {
   await page.click('#cancelSetup');
   await until(() => !document.getElementById('player').hidden);
 
+  // 5l. Sleep timer in Settings: pauses Spotify when the time is up
+  const msLeft = () => page.evaluate(() => Number(localStorage.getItem('hebrewSpotify-sleepAt')) - Date.now());
+  const endSoon = (ms = -1) => page.evaluate(ms => localStorage.setItem('hebrewSpotify-sleepAt', String(Date.now() + ms)), ms);
+  await page.evaluate(p => { window.__fake.playing = p; window.__fake.controls = []; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 15000, true));
+  await until(() => !document.getElementById('playBtn').classList.contains('paused'));
+  await page.click('#openSetup');
+  check('sleep timer is off at first', await page.$eval('#sleepTimer', e => e.value === '0'));
+  await page.select('#sleepTimer', '30');
+  check('sleep timer: 30 minutes from now, with the time shown', Math.abs(await msLeft() - 30 * 60000) < 5000
+    && /pauses at \d\d:\d\d \(30 min left\)/.test(await page.$eval('#sleepInfo', e => e.textContent)), await page.$eval('#sleepInfo', e => e.textContent));
+  await page.screenshot({ path: path.join(shots, 'sleep-settings.png') });
+  await page.click('#cancelSetup');
+  await until(() => !document.getElementById('player').hidden);
+  check('minutes left on the settings button', await page.$eval('#openSetup', e => e.dataset.sleep === '30'));
+  await page.screenshot({ path: path.join(shots, 'sleep-player.png') });
+  await new Promise(r => setTimeout(r, 1500));
+  check('nothing paused before the time', !(await page.evaluate(() => window.__fake.controls.includes('PUT pause'))));
+  await endSoon();
+  await until(() => window.__fake.controls.includes('PUT pause') && document.getElementById('status').textContent === 'Sleep timer: Spotify is paused.');
+  check('time is up: Spotify paused, timer off', await page.evaluate(() => !localStorage.getItem('hebrewSpotify-sleepAt') && !document.getElementById('openSetup').dataset.sleep
+    && document.getElementById('playBtn').classList.contains('paused')));
+  await new Promise(r => setTimeout(r, 1500));
+  check('paused once only', await page.evaluate(() => window.__fake.controls.filter(c => c === 'PUT pause').length === 1));
+  await setFake({ controls: [], controlError: { status: 403, reason: 'UNKNOWN' } });
+  await endSoon();
+  await until(() => window.__fake.controls.includes('PUT pause') && !localStorage.getItem('hebrewSpotify-sleepAt'));
+  check('already paused when the time is up: no error shown', await page.$eval('#status', e => e.textContent === 'Sleep timer: Spotify is paused.'));
+  await page.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 15000, true));
+  await setFake({ controls: [], controlError: { status: 403, reason: 'PREMIUM_REQUIRED' } });
+  await endSoon();
+  await until(() => document.getElementById('status').textContent === 'Sleep timer: That needs Spotify Premium.');
+  check('could not pause: says why', true);
+  await setFake({ controls: [], controlError: { status: 503 } });
+  await endSoon();
+  await until(() => window.__fake.controls.includes('PUT pause'));
+  await setFake({ controlError: null });
+  await until(() => !localStorage.getItem('hebrewSpotify-sleepAt') && window.__fake.controls.filter(c => c === 'PUT pause').length === 2, 8000);
+  check('Spotify error at the end: tried again', true);
+  await setFake({ controls: [] });
+  await endSoon(-10 * 60000);
+  await until(() => !localStorage.getItem('hebrewSpotify-sleepAt'));
+  check('a timer that ended long ago (the computer slept) does not stop the music', await page.evaluate(() => !window.__fake.controls.length));
+  await page.click('#openSetup');
+  await page.select('#sleepTimer', '15');
+  await page.select('#sleepTimer', '0');
+  check('Off cancels the timer', await page.evaluate(() => !localStorage.getItem('hebrewSpotify-sleepAt') && document.getElementById('sleepInfo').textContent === 'Pauses Spotify when the time is up.'));
+  await page.click('#cancelSetup');
+  await until(() => !document.getElementById('player').hidden);
+
   // 6. Next song
   await page.evaluate(p => { window.__fake.playing = p; }, playing(track('b2', 'Second Song', 'Other Band', 180000), 3000));
   await until(() => document.querySelector('#title').textContent === 'Second Song' && document.querySelector('#lyrics .he')?.textContent === 'עב: First line of the second song');
@@ -548,6 +597,8 @@ try {
     window.Capacitor = { isNativePlatform: () => true, Plugins: { SpotifyAuth: {
       login: async opts => { window.__native.push(opts); return { accessToken: 'NA1', expiresIn: 3600, refreshToken: 'NR1' }; },
       keepAwake: async o => { window.__awake = o.on; },
+      sleepTimer: async o => { (window.__sleep = window.__sleep || []).push(o.at); return { exact: !!window.__exact }; },
+      allowExactAlarms: async () => { window.__exact = true; },
     }, CapacitorHttp: {   // stands in for Capacitor's native HTTP: answers from the fake world's fetch
       request: async o => { window.__nativeHttp.push(o.url); window.__nativeUA = o.headers && o.headers['User-Agent'];
         if (window.__googleSorry) return { status: 200, data: '<!DOCTYPE html><html>sorry</html>' };
@@ -578,6 +629,24 @@ try {
   await app.evaluate(p => { window.__fake.playing = p; }, playing(track('a1', 'Paper Lanterns', 'Test Band', 200000), 16000, true));
   await app.waitForFunction(() => window.__awake === true, { timeout: 4000 });
   check('app: keeps the screen on through the native plugin while playing', await app.evaluate(() => window.__fake.wake === 0));
+  // Sleep timer: also an alarm on the phone, exact once the user allows it
+  await app.click('#openSetup');
+  await app.select('#sleepTimer', '30');
+  await app.waitForFunction(() => !document.getElementById('sleepLate').hidden, { timeout: 4000 });
+  check('app: sleep timer sets the phone alarm, and says when it may be late', await app.evaluate(() => window.__sleep.at(-1) === Number(localStorage.getItem('hebrewSpotify-sleepAt'))));
+  await app.click('#sleepAllow');
+  await app.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await app.waitForFunction(() => document.getElementById('sleepLate').hidden && window.__sleep.length >= 2, { timeout: 4000 });
+  check('app: after allowing, the alarm is set again for the same time', await app.evaluate(() => window.__sleep.at(-1) === Number(localStorage.getItem('hebrewSpotify-sleepAt'))));
+  await app.select('#sleepTimer', '0');
+  check('app: Off cancels the alarm', await app.evaluate(() => window.__sleep.at(-1) === 0));
+  await app.select('#sleepTimer', '15');
+  await app.evaluate(() => { window.__fake.controlError = { status: 403, reason: 'PREMIUM_REQUIRED' }; localStorage.setItem('hebrewSpotify-sleepAt', String(Date.now() - 1)); });
+  await app.waitForFunction(() => !localStorage.getItem('hebrewSpotify-sleepAt'), { timeout: 4000 });
+  check('app: free account: the phone alarm is left to pause the music', await app.evaluate(() => window.__sleep.at(-1) > 0));
+  await app.evaluate(() => { window.__fake.controlError = null; });
+  await app.click('#cancelSetup');
+  await app.waitForFunction(() => document.getElementById('setup').hidden, { timeout: 4000 });
   // phone Back closes the settings screen instead of leaving the app
   await app.click('#openSetup');
   check('app: settings open', await app.$eval('#setup', e => !e.hidden));

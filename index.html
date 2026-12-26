@@ -29,6 +29,20 @@
   <p id="setupMsg" class="hint"></p>
   <div id="setupExtra" hidden>
     <hr>
+    <label>Sleep timer
+      <select id="sleepTimer">
+        <option value="0">Off</option>
+        <option value="15">15 minutes</option>
+        <option value="30">30 minutes</option>
+        <option value="45">45 minutes</option>
+        <option value="60">1 hour</option>
+        <option value="90">1.5 hours</option>
+        <option value="120">2 hours</option>
+      </select>
+    </label>
+    <p id="sleepInfo" class="hint">Pauses Spotify when the time is up.</p>
+    <p id="sleepLate" class="hint" hidden>Android may pause the music late. For the exact time, allow "Alarms &amp; reminders":
+      <button type="button" id="sleepAllow" class="link">allow</button></p>
     <label>Show
       <select id="viewMode">
         <option value="both">English + Hebrew</option>

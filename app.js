@@ -61,6 +61,7 @@ function openSetup(fromApp) {
   $('viewMode').value = store.get('view') || 'both';
   $('enSize').value = lineSize('en');
   $('heSize').value = lineSize('he');
+  showSleep();
   show('setup');
   pushOverlay('setup');
 }
@@ -503,6 +504,75 @@ async function keepAwake(on) {
     else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
   } catch (e) { /* not allowed here: the screen just follows its normal timeout */ }
 }
+
+/* ---------------- sleep timer (the user's request, 2026-12-26) ----------------
+   Settings → Sleep timer: pauses Spotify when the time is up. 'sleepAt' is when, 'sleepMin' what was chosen.
+   Two things pause it: this page through Spotify's API (any device), and in the Android app also an alarm that
+   presses the phone's "pause" media key, since Android may freeze the page while the screen is off. */
+const SLEEP_LATE_MS = 2 * 60 * 1000;   // the page woke up later than this (a computer that slept): don't stop today's music
+let sleepBusy = false, sleepRetryAt = 0;
+const sleepAt = () => Number(store.get('sleepAt')) || 0;
+
+async function armSleep() {   // Android: set (or clear) the phone's alarm
+  if (!NATIVE || !NATIVE.SpotifyAuth || !NATIVE.SpotifyAuth.sleepTimer) return;
+  const at = sleepAt();
+  if (at && at <= Date.now()) return;
+  try {
+    const r = await NATIVE.SpotifyAuth.sleepTimer({ at });
+    $('sleepLate').hidden = !at || r.exact !== false;
+  } catch (e) { /* the page's own timer still works */ }
+}
+
+function setSleep(minutes) {
+  if (minutes) { store.set('sleepAt', String(Date.now() + minutes * 60000)); store.set('sleepMin', String(minutes)); }
+  else { store.del('sleepAt'); store.del('sleepMin'); }
+  sleepRetryAt = 0;
+  showSleep();
+  return armSleep();
+}
+$('sleepTimer').onchange = () => setSleep(Number($('sleepTimer').value));
+$('sleepAllow').onclick = () => NATIVE.SpotifyAuth.allowExactAlarms().catch(e => { $('setupMsg').textContent = e.message; });
+
+function showSleep() {
+  const at = sleepAt(), left = Math.max(1, Math.ceil((at - Date.now()) / 60000)), b = $('openSetup');
+  if (at) b.dataset.sleep = left; else delete b.dataset.sleep;
+  b.setAttribute('aria-label', at ? `Settings (sleep timer: ${left} min left)` : 'Settings');
+  if (document.activeElement !== $('sleepTimer')) $('sleepTimer').value = at ? store.get('sleepMin') || '0' : '0';
+  const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  $('sleepInfo').textContent = at ? `Spotify pauses at ${clock} (${left} min left).` + (NATIVE ? '' : ' Keep this page open.') : 'Pauses Spotify when the time is up.';
+  if (!at) $('sleepLate').hidden = true;
+}
+
+async function checkSleep() {
+  const at = sleepAt(), late = Date.now() - at;
+  if (!at || sleepBusy) return;
+  if (late < 0) return showSleep();
+  if (late > SLEEP_LATE_MS) return setSleep(0);
+  if (Date.now() < sleepRetryAt) return;
+  sleepBusy = true;
+  try {
+    const r = await spotify('PUT', 'me/player/pause');
+    let problem = '';
+    if (r && !r.ok) {
+      if (r.status === 429 || r.status >= 500) throw new Error('try again');
+      // Refused: often because it is paused already (Android's alarm, or the user)
+      const now = await spotify('GET', 'me/player');
+      if (now && now.status === 200 && (await now.json()).is_playing) problem = await refusal(r, true);
+    }
+    if (sleepAt() !== at) return;   // changed meanwhile
+    if (problem && NATIVE) {   // e.g. a free account: the phone's alarm can still pause it, so leave the alarm alone
+      store.del('sleepAt'); store.del('sleepMin'); showSleep();
+      return;
+    }
+    setSleep(0);
+    if (!r) return;
+    if (!problem) { moveTo(currentMs(), false); showPlaying(); }
+    holdStatus('Sleep timer: ' + (problem || 'Spotify is paused.'));
+  } catch (e) {
+    sleepRetryAt = Date.now() + 5000;   // no connection: again in a moment
+  } finally { sleepBusy = false; }
+}
+setInterval(checkSleep, 1000);
 
 /* ---------------- ♡ Liked Songs ---------------- */
 
@@ -1034,7 +1104,7 @@ for (const ev of ['wheel', 'touchmove', 'keydown']) {
 // Come back to the tab → ask Spotify right away
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (!NATIVE) { awake = false; wakeLock = null; } }   // the browser drops a wake lock when hidden
-  else if (!$('player').hidden) poll();
+  else { if (!$('player').hidden) poll(); if (NATIVE) armSleep(); }   // back from "Alarms & reminders": the alarm can be exact now
 });
 
 /* ---------------- start ---------------- */
@@ -1066,5 +1136,6 @@ store.del('googleKey');
 // v9 also saved translations by song name ('trn-…'); each track keeps its own now, so those are removed
 for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX + 'trn-') || k.startsWith(PREFIX + 'sync-')) localStorage.removeItem(k);
 applyView();
+showSleep();
 requestAnimationFrame(tick);
 start();

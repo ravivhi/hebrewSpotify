@@ -47,6 +47,9 @@
             </intent-filter>
         </activity>
 
+        <!-- The sleep timer's end: pauses the music -->
+        <receiver android:name=".SleepTimerReceiver" android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -61,4 +64,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Sleep timer on time. The user allows it once in "Alarms & reminders"; without it the alarm may come late. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 </manifest>
