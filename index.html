@@ -108,14 +108,18 @@
   </footer>
 </section>
 
-<!-- 4. Find a song: recently played, or search -->
+<!-- 4. Find a song: recently played, my playlists, or search -->
 <section id="find" class="sheet" hidden>
   <div class="sheet-head">
     <button id="closeFind" class="icon" aria-label="Back">←</button>
     <input id="query" type="search" placeholder="Search for a song" autocomplete="off" spellcheck="false">
   </div>
+  <div id="findTabs" class="tabs">
+    <button id="tabRecent" aria-pressed="true">Recently played</button>
+    <button id="tabLists" aria-pressed="false">My playlists</button>
+  </div>
   <p id="findMsg" class="status"></p>
-  <h2 id="findTitle" class="sheet-title">Recently played</h2>
+  <h2 id="findTitle" class="sheet-title" hidden></h2>
   <ul id="results" class="songs"></ul>
 </section>
 

@@ -72,7 +72,13 @@ const fakeWorld = () => {
     if (url.startsWith(S + 'me/library/contains?')) return json(200, [!!w.liked]);
     if (url.startsWith(S + 'me/library?')) { w.liked = method === 'PUT'; return json(200, {}); }
     if (url === S + 'me') return json(200, { id: 'me1', display_name: 'Me' });
-    if (url.startsWith(S + 'me/playlists')) return json(200, { items: w.playlists || [] });
+    if (url.startsWith(S + 'me/playlists')) return json(200, { items: w.playlists || [], next: null });
+    const songs = url.match(/^https:\/\/api\.spotify\.com\/v1\/(?:playlists\/([^/]+)\/items|me\/(tracks))\?limit=(\d+)&offset=(\d+)$/);
+    if (songs) {   // a playlist's songs are under `item`, Liked Songs under `track`
+      const all = (w.listSongs || {})[songs[1] || 'liked'], from = Number(songs[4]), to = from + Number(songs[3]);
+      if (!all) return json(403, { error: { status: 403, message: 'Forbidden' } });
+      return json(200, { items: all.slice(from, to).map(t => songs[1] ? { item: t } : { track: t }), next: to < all.length ? 'more' : null });
+    }
     const pl = url.match(/^https:\/\/api\.spotify\.com\/v1\/playlists\/([^/]+)\/items$/);
     if (pl && method === 'POST') { w.added = (w.added || []).concat({ id: pl[1], body }); return json(201, { snapshot_id: 's1' }); }
     if (url.startsWith('https://lrclib.net/api/')) {
@@ -365,6 +371,55 @@ try {
   await page.click('#results li button');
   await until(() => !document.getElementById('player').hidden && (window.__fake.playBodies || []).some(b => b.includes('spotify:track:c3')));
   check('tapping a song plays it (PUT /me/player/play with its uri)', true);
+
+  // 5g2. Find a song: my playlists → a playlist's songs → play inside the playlist
+  const names = () => page.$$eval('#results .name', ns => ns.map(n => n.textContent).join(','));
+  const inList = Array.from({ length: 130 }, (_, i) => track('s' + i, 'List Song ' + i, 'Band', 100000));
+  await setFake({ playBodies: [], playlists: [{ id: 'p1', name: 'Mine', owner: { id: 'me1' }, images: [], items: { total: 132 } }, { id: 'p2', name: 'Theirs', owner: { id: 'x' } }],
+    listSongs: { p1: [null, { uri: 'spotify:local:x', name: 'File' }, ...inList], liked: [track('k1', 'Liked One', 'X', 1000), track('k2', 'Liked Two', 'X', 1000)] } });
+  await page.click('#findBtn');
+  await page.click('#tabLists');
+  await until(() => document.querySelectorAll('#results li').length === 3);
+  check('my playlists: Liked Songs first, then all playlists', (await names()) === 'Liked Songs,Mine,Theirs');
+  check('playlist row shows the number of songs', (await page.$$eval('#results .sub', s => s[1].textContent)) === 'Playlist • 132 songs');
+  await page.screenshot({ path: path.join(shots, '6b-my-playlists.png') });
+  await page.click('#results li:nth-child(2) button');
+  await until(() => document.querySelectorAll('#results .name').length === 98);
+  check('playlist open: its name, no tabs, unplayable entries skipped', await page.evaluate(() =>
+    document.getElementById('findTitle').textContent === 'Mine' && document.getElementById('findTabs').hidden && document.querySelector('#results .name').textContent === 'List Song 0'));
+  await page.screenshot({ path: path.join(shots, '6c-playlist-songs.png') });
+  await page.evaluate(() => document.querySelector('#results .more button').click());
+  await until(() => document.querySelectorAll('#results .name').length === 130 && !document.querySelector('#results .more'));
+  check('Show more adds the rest', true);
+  await page.goBack();
+  await until(() => !document.getElementById('find').hidden && document.querySelectorAll('#results li').length === 3);
+  check('Back from a playlist: to the playlists', true);
+  await page.click('#results li:nth-child(3) button');
+  await until(() => document.querySelectorAll('#results li').length === 1 && document.getElementById('findMsg').textContent.includes('does not let apps'));
+  check("a playlist Spotify hides: can still be played whole", (await names()) === 'Play the whole playlist');
+  await page.click('#closeFind');
+  await until(() => document.querySelectorAll('#results li').length === 3);
+  await page.click('#results li:nth-child(2) button');
+  await until(() => document.querySelectorAll('#results .name').length === 98);
+  await page.click('#results li:nth-child(2) button');
+  await until(() => !document.getElementById('player').hidden && window.__fake.playBodies.length === 1);
+  check('the song plays inside its playlist, and the lyrics are back', await page.evaluate(() => {
+    const b = JSON.parse(window.__fake.playBodies[0]);
+    return b.context_uri === 'spotify:playlist:p1' && b.offset.uri === 'spotify:track:s1' && !(history.state && history.state.overlay);
+  }));
+  await page.click('#findBtn');
+  await until(() => document.querySelectorAll('#results li').length === 3);
+  check('the chosen tab is remembered', true);
+  await page.click('#results li button');
+  await until(() => document.querySelectorAll('#results .name').length === 2);
+  await page.click('#results li button');
+  await until(() => !document.getElementById('player').hidden && window.__fake.playBodies.length === 2);
+  check('Liked Songs: plays the song and the ones after it', await page.evaluate(() => JSON.parse(window.__fake.playBodies[1]).uris.join() === 'spotify:track:k1,spotify:track:k2'));
+  await page.click('#findBtn');
+  await page.click('#tabRecent');
+  await until(() => document.querySelectorAll('#results li').length === 2);
+  await page.goBack();
+  await until(() => !document.getElementById('player').hidden);
 
   // 5h. Screen stays on while playing, not while paused
   await until(() => window.__fake.wake === 1);

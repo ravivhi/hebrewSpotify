@@ -46,10 +46,19 @@ function pushOverlay(name) {
   if (!(history.state && history.state.overlay)) history.pushState({ overlay: name }, '');
 }
 function leaveOverlay() {
-  if (history.state && history.state.overlay) history.back();   // popstate below calls start()
+  const steps = openList ? 2 : 1;   // an open playlist has its own history entry on top of Find a song
+  openList = null;
+  if (history.state && history.state.overlay) history.go(-steps);   // popstate below calls start()
   else start();
 }
-window.addEventListener('popstate', () => { if (OVERLAYS.some(id => !$(id).hidden)) start(); });
+let openList = null;   // the playlist whose songs are shown in Find a song: {name, uri, path, limit}
+window.addEventListener('popstate', () => {
+  if (openList && !$('find').hidden) {   // Back from a playlist's songs: to the list of playlists
+    openList = null;
+    $('query').value = '';
+    findHome();
+  } else if (OVERLAYS.some(id => !$(id).hidden)) start();
+});
 
 function openSetup(fromApp) {
   $('clientId').value = clientId();
@@ -619,10 +628,10 @@ function smallImage(images, min = 64) {
 
 // One row, like a music app's list: square picture, the name, and a grey line under it
 // that can start with small tags (E for explicit, HE for a song already translated).
-function listRow(ul, { image, name, sub, tags = [], onClick }) {
+function listRow(ul, { image, icon = '♪', name, sub, tags = [], onClick }) {
   const li = document.createElement('li'), b = document.createElement('button');
   if (image) { const i = document.createElement('img'); i.src = image; i.alt = ''; i.loading = 'lazy'; b.append(i); }
-  else { const n = document.createElement('span'); n.className = 'noimg'; n.textContent = '♪'; b.append(n); }
+  else { const n = document.createElement('span'); n.className = 'noimg'; n.textContent = icon; b.append(n); }
   const txt = document.createElement('span'); txt.className = 'txt';
   const n = document.createElement('div'); n.className = 'name'; n.textContent = name;
   const u = document.createElement('div'); u.className = 'sub';
@@ -639,17 +648,33 @@ let searchTimer = 0, searchSeq = 0;
 
 function openFind() {
   $('query').value = '';
+  openList = null;
   show('find');
   pushOverlay('find');
-  showRecent();
+  findHome();
 }
+
+// What Find a song shows while the search box is empty: an open playlist's songs, or the chosen tab
+function findHome() {
+  clearTimeout(searchTimer);
+  const lists = store.get('findTab') === 'lists';
+  $('findTabs').hidden = !!openList;
+  $('tabRecent').setAttribute('aria-pressed', String(!lists));
+  $('tabLists').setAttribute('aria-pressed', String(lists));
+  $('findTitle').hidden = !openList;
+  $('findTitle').textContent = openList ? openList.name : '';
+  if (openList) showListSongs(openList);
+  else if (lists) showMyLists();
+  else showRecent();
+}
+for (const [id, tab] of [['tabRecent', 'recent'], ['tabLists', 'lists']]) $(id).onclick = () => { store.set('findTab', tab); findHome(); };
 $('findBtn').onclick = openFind;
-$('closeFind').onclick = () => leaveOverlay();
+$('closeFind').onclick = () => { if (openList) history.back(); else leaveOverlay(); };
 $('query').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 350); });
 
-function songList(tracks) {
+// Adds songs to the list; play: what a tap does (a playlist's songs are played inside the playlist)
+function songList(tracks, play = playSong) {
   const ul = $('results');
-  ul.innerHTML = '';
   for (const t of tracks) {
     listRow(ul, {
       image: smallImage(t.album && t.album.images), name: t.name,
@@ -658,7 +683,7 @@ function songList(tracks) {
         ...(store.get('tr-' + (t.id || t.uri)) ? [{ cls: 'he-tag', text: 'HE', title: 'Translated' }] : []),
         ...(t.explicit ? [{ cls: 'e-tag', text: 'E', title: 'Explicit' }] : []),
       ],
-      onClick: () => playSong(t),
+      onClick: () => play(t),
     });
   }
 }
@@ -666,7 +691,6 @@ function songList(tracks) {
 // What the search box shows when it is empty: the songs played lately, each once
 async function showRecent() {
   const my = ++searchSeq;
-  $('findTitle').hidden = false;
   $('results').innerHTML = '';
   $('findMsg').textContent = 'Loading…';
   try {
@@ -686,9 +710,10 @@ async function showRecent() {
 
 async function runSearch() {
   const q = $('query').value.trim();
-  if (!q) return showRecent();
+  if (!q) return findHome();
   const my = ++searchSeq;
   $('findTitle').hidden = true;
+  $('findTabs').hidden = true;
   $('findMsg').textContent = 'Searching…';
   try {
     // Spotify allows at most 10 results per search (since February 2026)
@@ -698,14 +723,97 @@ async function runSearch() {
     const j = await r.json();
     const tracks = ((j.tracks && j.tracks.items) || []).filter(Boolean);
     $('findMsg').textContent = tracks.length ? '' : 'No songs found.';
+    $('results').innerHTML = '';
     songList(tracks);
   } catch (e) { if (my === searchSeq) $('findMsg').textContent = 'No connection, try again.'; }
 }
 
-async function playSong(t) {
+/* My playlists (the user's request, 2027-01-01): Liked Songs and the user's playlists; a tap shows the songs.
+   Spotify does not tell apps about playlist folders, so the playlists in them are in the same list. */
+
+// Fills the list one page at a time, with a "Show more" button while Spotify has more.
+// addRows gets a page's entries and returns how many rows it added; refused(r) may handle a refusal by itself.
+async function showPages(path, limit, addRows, empty, refused) {
+  const my = ++searchSeq, ul = $('results');
+  ul.innerHTML = '';
+  let rows = 0;
+  const page = async offset => {
+    $('findMsg').textContent = 'Loading…';
+    try {
+      const r = await spotify('GET', path + '?limit=' + limit + '&offset=' + offset);
+      if (my !== searchSeq || !r) return;
+      if (!r.ok) {
+        if (refused && refused(r)) return;
+        const why = await refusal(r);
+        if (my === searchSeq) $('findMsg').textContent = why;
+        return;
+      }
+      const j = await r.json();
+      if (my !== searchSeq) return;
+      const old = ul.querySelector('.more');
+      if (old) old.remove();
+      rows += addRows(j.items || []);
+      if (j.next) {
+        const li = document.createElement('li'), b = document.createElement('button');
+        li.className = 'more'; b.textContent = 'Show more';
+        b.onclick = () => { b.disabled = true; page(offset + limit).finally(() => { b.disabled = false; }); };
+        li.append(b); ul.append(li);
+      }
+      $('findMsg').textContent = rows || j.next ? '' : empty;
+    } catch (e) { if (my === searchSeq) $('findMsg').textContent = 'No connection, try again.'; }
+  };
+  await page(0);
+}
+
+function showMyLists() {
+  const open = l => {
+    openList = l;
+    history.pushState({ overlay: 'find', list: true }, '');
+    scrollTo(0, 0);
+    findHome();
+  };
+  let first = true;
+  return showPages('me/playlists', 50, items => {
+    const ul = $('results');
+    if (first) listRow(ul, { icon: '♥', name: 'Liked Songs', sub: 'Playlist', onClick: () => open({ name: 'Liked Songs', path: 'me/tracks', limit: 50 }) });
+    first = false;
+    for (const p of items.filter(Boolean)) {
+      const n = (p.items || p.tracks || {}).total;
+      listRow(ul, {
+        image: smallImage(p.images), name: p.name,
+        sub: 'Playlist' + (typeof n === 'number' ? ' • ' + n + (n === 1 ? ' song' : ' songs') : ''),
+        onClick: () => open({ name: p.name, uri: 'spotify:playlist:' + p.id, path: 'playlists/' + encodeURIComponent(p.id) + '/items', limit: 100 }),
+      });
+    }
+    return items.length + 1;
+  }, '');
+}
+
+function showListSongs(l) {
+  const all = [];   // the songs shown so far
+  return showPages(l.path, l.limit, items => {
+    // Podcasts, files from the user's own device and songs no longer on Spotify cannot be played from here
+    const tracks = items.map(it => it && (it.item || it.track)).filter(t => t && t.uri && t.uri.startsWith('spotify:track:'));
+    all.push(...tracks);
+    songList(tracks, t => l.uri
+      ? startPlay({ context_uri: l.uri, offset: { uri: t.uri } })
+      : startPlay({ uris: all.slice(all.indexOf(t), all.indexOf(t) + 50).map(x => x.uri) }));   // Liked Songs: this one and the ones after it
+    return tracks.length;
+  }, 'No songs here.', r => {
+    // Spotify may keep the songs of other people's playlists from apps, but it can still play them
+    if (!l.uri || (r.status !== 403 && r.status !== 404)) return false;
+    $('findMsg').textContent = 'Spotify does not let apps see the songs of this playlist.';
+    listRow($('results'), { icon: '▶', name: 'Play the whole playlist', sub: l.name, onClick: () => startPlay({ context_uri: l.uri }) });
+    return true;
+  });
+}
+
+const playSong = t => startPlay({ uris: [t.uri] });
+
+async function startPlay(body) {
   $('findMsg').textContent = 'Starting…';
   try {
-    const r = await spotify('PUT', 'me/player/play', { uris: [t.uri] });
+    const r = await spotify('PUT', 'me/player/play', body);
     if (!r) return;
     if (!r.ok) { $('findMsg').textContent = await refusal(r, true); return; }
     leaveOverlay();
