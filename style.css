@@ -117,26 +117,26 @@ select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font:
 #lyrics { max-width: 760px; margin: 0 auto; padding: 18px 18px 45vh; text-align: center; font-size: 16px; overflow-wrap: break-word;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .synced .line { cursor: pointer; }
-.line { padding: 10px 8px; border-radius: 12px; transition: opacity .3s, transform .3s, background .3s; }
+.line { padding: 10px 8px; border-radius: 12px; transition: opacity .3s; }
 .line .en { margin: 0; font-size: calc(var(--en-scale, 1) * 1.25em); line-height: 1.35; }
 .line .he { margin: 4px 0 0; font-size: calc(var(--he-scale, 1) * 1.1em); line-height: 1.4; color: var(--he); font-family: "Segoe UI", Arial, "Noto Sans Hebrew", sans-serif; }
 .line .he:empty { display: none; }
 #sizePreview { margin-top: 14px; text-align: center; background: #2c2738; overflow-wrap: break-word; }
 .line.gap { color: var(--muted); font-size: 1.2em; padding: 4px; }
-/* The line being sung stands out clearly: the others are dimmed, it gets an accent bar, a lit card and bigger text. */
-.synced .line { opacity: .3; border-left: 4px solid transparent; }
+/* The line being sung stands out by its words only (no frame, the user's choice): bold, bigger and bright, the others dimmed. */
+.synced .line { opacity: .3; }
 .synced .line.past { opacity: .45; }
-.synced .line.now { opacity: 1; background: #2c2738; border-left-color: var(--accent);
-  box-shadow: 0 0 0 1px #3d3650, 0 6px 22px rgba(0, 0, 0, .45); transform: scale(1.04); }
-.synced .line.now .en { font-weight: 800; font-size: calc(var(--en-scale, 1) * 1.45em); color: #fff; }
-.synced .line.now .he { font-weight: 700; font-size: calc(var(--he-scale, 1) * 1.3em); color: #b5e3ff; }
+.synced .line.now { opacity: 1; }
+.synced .line.now.gap { color: #fff; }
+.synced .line.now .en { font-weight: 800; font-size: calc(var(--en-scale, 1) * 1.65em); color: #fff; }
+.synced .line.now .he { font-weight: 800; font-size: calc(var(--he-scale, 1) * 1.5em); color: #b5e3ff; }
 /* Show: Hebrew only (English stays when a line has no Hebrew) / English only */
 .view-he .line:has(.he:not(:empty)) .en { display: none; }
 .view-he .line .he { margin-top: 0; font-size: calc(var(--he-scale, 1) * 1.25em); color: var(--text); }
-.view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.45em); color: #fff; }
+.view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.65em); color: #fff; }
 .view-en .line .he:not(.orig) { display: none; }
 .line .he.orig { margin-top: 0; font-size: calc(var(--he-scale, 1) * 1.25em); color: var(--text); }
-.synced .line.now .he.orig { font-size: calc(var(--he-scale, 1) * 1.45em); color: #fff; }
+.synced .line.now .he.orig { font-size: calc(var(--he-scale, 1) * 1.65em); color: #fff; }
 .message { color: var(--muted); margin-top: 18vh; font-size: 1.1rem; }
 
 @media (min-width: 700px) {
@@ -145,10 +145,10 @@ select { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; font:
   .controls .break { flex: 1; }
   .line .en { font-size: calc(var(--en-scale, 1) * 1.5em); }
   .line .he { font-size: calc(var(--he-scale, 1) * 1.3em); }
-  .synced .line.now .en { font-size: calc(var(--en-scale, 1) * 1.75em); }
-  .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.5em); }
+  .synced .line.now .en { font-size: calc(var(--en-scale, 1) * 2em); }
+  .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.75em); }
   .view-he .line .he { font-size: calc(var(--he-scale, 1) * 1.5em); }
-  .view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 1.75em); }
+  .view-he .synced .line.now .he { font-size: calc(var(--he-scale, 1) * 2em); }
 }
 .hint a { color: var(--muted); }
 

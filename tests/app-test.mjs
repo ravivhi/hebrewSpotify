@@ -211,6 +211,12 @@ try {
   check('Hebrew under each English line', lines[0].en === 'We light the paper lanterns' && lines[0].he === 'עב: We light the paper lanterns');
   await until(() => document.querySelector('#lyrics .line.now'));
   check('current line follows the song (15s → "Hold on")', (await page.$eval('#lyrics .line.now .en', e => e.textContent)) === 'Hold on, hold on');
+  check('the line being sung: bold and bigger words, no frame', await page.evaluate(() => {
+    const now = getComputedStyle(document.querySelector('#lyrics .line.now')), en = e => getComputedStyle(document.querySelector(e + ' .en')), he = e => getComputedStyle(document.querySelector(e + ' .he'));
+    const other = '#lyrics .line:not(.now):not(.gap)', cur = '#lyrics .line.now';
+    return now.boxShadow === 'none' && now.borderLeftWidth === '0px' && now.backgroundColor === 'rgba(0, 0, 0, 0)'
+      && [en, he].every(f => f(cur).fontWeight === '800' && parseFloat(f(cur).fontSize) > parseFloat(f(other).fontSize) * 1.25);
+  }));
   check('title shown', (await page.$eval('#title', e => e.textContent)) === 'Paper Lanterns');
   const g1 = await calls('https://translate.googleapis.com/');
   const sent = g1.flatMap(c => new URLSearchParams(c.body).get('q').split('\n'));
